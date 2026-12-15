@@ -1,0 +1,10 @@
+<resources>
+    <string name="app_name">StatusLine</string>
+    <style name="AppTheme" parent="android:style/Theme.Material.NoActionBar">
+        <item name="android:windowBackground">#08151E</item>
+        <item name="android:colorAccent">#54E3C6</item>
+        <item name="android:fontFamily">sans</item>
+        <item name="android:windowLightStatusBar">false</item>
+        <item name="android:navigationBarColor">#08151E</item>
+    </style>
+</resources>

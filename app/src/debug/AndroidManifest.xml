@@ -1,0 +1,6 @@
+<manifest xmlns:android="http://schemas.android.com/apk/res/android">
+    <application android:label="StatusLine test" xmlns:tools="http://schemas.android.com/tools" tools:replace="android:label">
+        <activity android:name=".PatternActivity" android:exported="true" android:permission="android.permission.DUMP" />
+        <receiver android:name=".TestReport" android:exported="true" android:permission="android.permission.DUMP" />
+    </application>
+</manifest>
