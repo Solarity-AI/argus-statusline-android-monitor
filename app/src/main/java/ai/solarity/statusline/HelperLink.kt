@@ -86,6 +86,24 @@ class HelperProvider : ContentProvider() {
         shellOnly()
         val app = context!!
         return when (method) {
+            "wireless_debugging" -> {
+                // shellOnly() authenticated the caller. Use the app's own grant for all work.
+                val identity = Binder.clearCallingIdentity()
+                try {
+                    when (arg) {
+                        "on" -> WirelessDebugging.setEnabled(app, true)
+                        "off" -> WirelessDebugging.setEnabled(app, false)
+                        "status" -> Unit
+                        else -> throw IllegalArgumentException("Use on, off or status")
+                    }
+                    Bundle().apply {
+                        putBoolean("enabled", WirelessDebugging.enabled(app))
+                        putBoolean("permission", WirelessDebugging.hasPermission(app))
+                    }
+                } finally {
+                    Binder.restoreCallingIdentity(identity)
+                }
+            }
             Helper.ATTACH -> HelperLink.attach(extras?.getBinder(Helper.BINDER))
             Helper.STATUS -> HelperLink.status().apply {
                 val store = Store.get(app)
