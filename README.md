@@ -61,9 +61,24 @@ To update, install the newer `StatusLine.apk` over the old one. Your settings ar
 | Display over other apps | Draws the readings in the status bar. |
 | Notifications | Shows a quiet ongoing notification with a Stop button. |
 | Foreground service | Keeps monitoring running while you have it switched on. |
-| Run at startup | Optional: starts monitoring again after the phone restarts, only if you turn that on. |
+| Run at startup | Restores the monitor and Wireless debugging independently, only when each option is on. |
+| Network state | Checks for connected Wi-Fi during optional Wireless debugging recovery. |
+| Write secure settings | Optional, powerful permission granted through adb. StatusLine uses it only to request Wireless debugging. |
 | Internet | Only for the optional Olympus heartbeat; unused until you set it up. |
 | Usage access | Optional: stores the package name of the app in front with each sample. Off until you grant it. |
+
+## Keep Wireless debugging on
+
+This option is off by default. If you rely on a paired computer, turn it on under **Monitor behavior**. Grant secure settings access from an already authorized computer. The 2nd command below switches the option on without opening the screen.
+
+```bash
+adb shell pm grant ai.solarity.statusline android.permission.WRITE_SECURE_SETTINGS
+adb shell content call --uri content://ai.solarity.statusline.helper --method wireless_debugging --arg on
+```
+
+Use `--arg status` to read the option and grant. Use `--arg off` to stop recovery before switching Wireless debugging off in Android. Disabling recovery leaves the Android setting as it is. To remove the grant, run `adb shell pm revoke ai.solarity.statusline android.permission.WRITE_SECURE_SETTINGS`.
+
+With this permission, StatusLine requests Wireless debugging only while connected to Wi-Fi. It checks at launch, after boot or an app update, when Wi-Fi connects and about every 15 minutes. Android can delay background work or require network approval. A trusted network and a valid pairing are still required for automatic reconnection. See [Android's Wireless debugging guide](https://developer.android.com/tools/adb#connect-to-a-device-over-wi-fi).
 
 ## Give StatusLine shell-level access (C)
 

@@ -70,6 +70,7 @@ class MainActivity : Activity() {
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
+        WirelessDebugging.start(this, "launch")
         page = Page.entries.firstOrNull { it.name == savedInstanceState?.getString("page") } ?: home
         pendingEnable = savedInstanceState?.getBoolean("pendingEnable") ?: false
         render()
@@ -200,7 +201,12 @@ class MainActivity : Activity() {
         } else null
         frame.addView(body, FrameLayout.LayoutParams(-1, -2, Gravity.TOP or Gravity.CENTER_HORIZONTAL))
         frame.addOnLayoutChangeListener { view, left, _, right, _, _, _, _, _ ->
-            val width = minOf(right - left, dp(if (wide) 1184 else 560))
+            val maxWidth = when {
+                !wide -> 560
+                page == Page.BEHAVIOR -> 1008
+                else -> 1184
+            }
+            val width = minOf(right - left, dp(maxWidth))
             if (width > 0 && body.layoutParams.width != width && view.parent != null) {
                 body.layoutParams = (body.layoutParams as FrameLayout.LayoutParams).apply { this.width = width }
             }
@@ -319,8 +325,7 @@ class MainActivity : Activity() {
         entry(content, "History", "Alerts and charts of the last 30 days") { startActivity(Intent(this, HistoryActivity::class.java)) }
     }
 
-    private fun syncSwitch(view: Switch) {
-        val enabled = Prefs.enabled(this)
+    private fun syncSwitch(view: Switch, enabled: Boolean = Prefs.enabled(this)) {
         if (view.isChecked != enabled) {
             syncingSwitch = true
             view.isChecked = enabled
@@ -372,6 +377,18 @@ class MainActivity : Activity() {
             Prefs.interval(this, listOf(1, 2, 3, 5)[index])
             Monitor.refresh(this)
         }
+        val readings = content
+        secondColumn?.let { right ->
+            // Align the 2 groups even if the heading wraps at a larger font size.
+            rate.addOnLayoutChangeListener { _, _, top, _, _, _, _, _, _ ->
+                val params = right.layoutParams as LinearLayout.LayoutParams
+                val offset = top - (rate.layoutParams as LinearLayout.LayoutParams).topMargin
+                if (params.topMargin != offset) {
+                    params.topMargin = offset
+                    right.layoutParams = params
+                }
+            }
+        }
         continueInRightColumn()
         val boot = panel(content)
         boot.append(Switch(this).apply {
@@ -383,7 +400,29 @@ class MainActivity : Activity() {
             setOnCheckedChangeListener { _, on -> Prefs.boot(this@MainActivity, on) }
         })
         boot.append(note("Restores an enabled monitor when Android permits. If it stays off, open StatusLine. Restart Shizuku after reboot to use its counters."), 6)
-        val record = panel(content)
+        val wireless = panel(content, 24)
+        val keepDebugging = Switch(this).apply {
+            text = "Keep Wireless debugging on"
+            setTextColor(Palette.ink)
+            textSize = 17f
+            minHeight = dp(52)
+            switchPadding = dp(12)
+            setOnCheckedChangeListener { _, checked ->
+                if (!syncingSwitch) WirelessDebugging.setEnabled(this@MainActivity, checked)
+            }
+        }
+        wireless.append(keepDebugging)
+        val debuggingNote = note("")
+        wireless.append(debuggingNote, 8)
+        live += {
+            syncSwitch(keepDebugging, WirelessDebugging.enabled(this))
+            debuggingNote.change(if (WirelessDebugging.hasPermission(this)) {
+                "Restores debugging on Wi-Fi after a restart. Android may ask you to approve the network."
+            } else {
+                "Grant secure settings access from a paired computer with Android Debug Bridge (adb). Android may ask for Wi-Fi approval."
+            })
+        }
+        val record = panel(readings, 24)
         record.append(Switch(this).apply {
             text = "Record the app in front"
             setTextColor(Palette.ink)
