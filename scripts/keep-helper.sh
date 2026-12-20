@@ -17,8 +17,13 @@ check() {
     if command -v lsof >/dev/null 2>&1; then
         lsof -nP -iTCP:"$port" -sTCP:LISTEN 2>/dev/null | grep -q '^adb' || return 0
     fi
-    [[ "$(adb get-state 2>/dev/null)" == device ]] || return 0
-    "$here/start-helper.sh" >/dev/null 2>&1 || true
+    # `adb get-state` fails with "more than one device" once a 2nd phone is linked, so the helper
+    # never came back. Check each linked phone by serial unless ANDROID_SERIAL picks one.
+    local serial
+    for serial in ${ANDROID_SERIAL:-$(adb devices 2>/dev/null | awk 'NR > 1 && $2 == "device" { print $1 }')}; do
+        [[ "$(ANDROID_SERIAL="$serial" adb get-state 2>/dev/null)" == device ]] || continue
+        ANDROID_SERIAL="$serial" "$here/start-helper.sh" >/dev/null 2>&1 || true
+    done
 }
 
 if [[ "${1:-}" == --once ]]; then check; exit 0; fi

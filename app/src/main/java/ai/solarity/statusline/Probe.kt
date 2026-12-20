@@ -41,6 +41,7 @@ internal object Probe {
             line("CPU total", file("/proc/stat"), "/proc/stat"),
             line("CPU per core", file("/proc/stat"), "/proc/stat cpuN lines, $cores cores"),
             line("CPU frequency", file("/sys/devices/system/cpu/cpu0/cpufreq/scaling_cur_freq"), "cpufreq scaling_cur_freq"),
+            line("CPU idle time", file("/sys/devices/system/cpu/cpu0/cpuidle/state0/time"), "cpuidle residency, used when /proc/stat is blocked"),
             line("GPU busy pair", file("/sys/class/kgsl/kgsl-3d0/gpubusy"), "kgsl gpubusy"),
             line("GPU percent", file("/sys/class/kgsl/kgsl-3d0/gpu_busy_percentage"), "kgsl gpu_busy_percentage"),
             line("RAM", file("/proc/meminfo"), "/proc/meminfo MemAvailable"),

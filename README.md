@@ -22,7 +22,7 @@ StatusLine shows how busy your Android phone is, right in the status bar. It wor
 
 These shots come from an Android emulator, which has no GPU counter, so G shows `--`. They show version 1.0.1, before the speeds were added.
 
-A value StatusLine cannot read shows `--`, never 0. Any Android app may read RAM, so R always works. On most phones StatusLine also reads the GPU counter itself. Android blocks ordinary apps from the whole-device CPU counter: C, and G on phones that hide the GPU counter, need shell-level access, described below.
+A value StatusLine cannot read shows `--`, never 0. Any Android app may read RAM, so R always works. On most phones StatusLine also reads the GPU counter itself. Android blocks ordinary apps from the whole-device CPU counter (`/proc/stat`). With shell-level access, described below, C reads it exactly. Without it, C is estimated from each core's idle time (cpuidle), within about 1 to 3.5 percentage points of `/proc/stat` on the phones tested; if that is unreadable too, from the core clock speeds, a rough figure. Counter diagnostics names the source in use. G on phones that hide the GPU counter still needs shell-level access.
 
 The readings refresh every second by default (2, 3 or 5 seconds are options). Android and full-screen apps can hide them. If there is not enough room next to the camera hole, StatusLine hides the row instead of covering system icons.
 
