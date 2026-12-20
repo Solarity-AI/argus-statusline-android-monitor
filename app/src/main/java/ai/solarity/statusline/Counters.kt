@@ -33,7 +33,8 @@ class Counters(context: Context, private val periodMs: Long? = null, onInvalidat
 
     private val app = context.applicationContext
     private val am = app.getSystemService(ActivityManager::class.java)
-    private val cpu = CpuWindow()
+    private val cpu = CpuChain()
+    private val sysfs = CpuSysfs()
     private val local = Deadline("Local counters")
     private val memory = Deadline("Memory info")
     private val link = ShellLink(app, onInvalidated)
@@ -67,10 +68,11 @@ class Counters(context: Context, private val periodMs: Long? = null, onInvalidat
         if (generation != link.version) reset()
         val source = read(Node.CPU)
         val at = SystemClock.elapsedRealtime()
-        val percent = cpu.sample(
-            source.raw, source.source, at, SystemClock.uptimeMillis(), periodMs ?: samplePeriod,
+        val pick = cpu.pick(
+            source, { local.run { sysfs.read() } }, at, SystemClock.uptimeMillis(), periodMs ?: samplePeriod,
             acrossSleep = periodMs != null
         )
+        val percent = pick.value
         val (load, graphicsSource, graphicsShell) = gpu()
         val (down, up) = network.sample(TrafficStats.getTotalRxBytes(), TrafficStats.getTotalTxBytes(), at)
         val info = memory.run { ActivityManager.MemoryInfo().also { am?.getMemoryInfo(it) } }
@@ -78,12 +80,12 @@ class Counters(context: Context, private val periodMs: Long? = null, onInvalidat
         val ram = CounterMath.display(used)
         val lost = generation != link.version
         if (lost) reset()
-        val processor = if (lost && source.shell) "--" else CounterMath.display(percent)
+        val processor = if (lost && pick.shell) "--" else CounterMath.display(percent)
         val graphics = if (lost && graphicsShell) "--" else CounterMath.display(load)
         val details = buildString {
-            appendLine("C $processor · /proc/stat · ${source.source}")
-            if (lost && source.shell) appendLine("Connection changed. Taking a new baseline.")
-            else appendLine("${cpu.reason} · ${source.raw}")
+            appendLine("C $processor · ${pick.source}")
+            if (lost && pick.shell) appendLine("Connection changed. Taking a new baseline.")
+            else appendLine(pick.reason)
             appendLine("G $graphics · $graphicsSource")
             appendLine("Last complete driver window. 0 and 0 means the GPU was powered down.")
             append("R $ram · MemoryInfo · ")

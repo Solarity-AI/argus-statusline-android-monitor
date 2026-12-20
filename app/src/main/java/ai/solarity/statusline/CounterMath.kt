@@ -48,6 +48,51 @@ internal object CounterMath {
         return if (total > 0) (total - idle) * 100.0 / total else null
     }
 
+    /** Linux cpu lists such as "0-7" or "0-3,6". Null for anything else. */
+    fun cpuList(raw: String): Set<Int>? {
+        val text = raw.trim()
+        if (text.isEmpty()) return null
+        val out = sortedSetOf<Int>()
+        for (part in text.split(',')) {
+            val ends = part.split('-')
+            val lo = ends[0].takeIf { digits.matches(it) }?.toIntOrNull() ?: return null
+            val hi = if (ends.size == 2) ends[1].takeIf { digits.matches(it) }?.toIntOrNull() ?: return null
+                else if (ends.size == 1) lo else return null
+            if (hi < lo || hi > 1023) return null
+            out.addAll(lo..hi)
+        }
+        return out
+    }
+
+    /**
+     * Busy share of all cores online in both snapshots, from idle residency in microseconds over
+     * [awakeUs]. Null when no core matches or a counter went backwards.
+     */
+    fun idleBusy(previous: Map<Int, CoreState>, current: Map<Int, CoreState>, awakeUs: Long): Double? {
+        if (awakeUs <= 0) return null
+        var sum = 0.0
+        var n = 0
+        for ((core, now) in current) {
+            val before = previous[core] ?: continue
+            val idle = now.idleUs - before.idleUs
+            val entries = now.entries - before.entries
+            if (idle < 0 || entries < 0) return null
+            val busy = if (idle == 0L && entries == 0L) {
+                if (now.min > 0 && now.freq in 0..now.min) 0.0 else 1.0
+            } else (1.0 - idle.toDouble() / awakeUs).coerceIn(0.0, 1.0)
+            sum += busy
+            n++
+        }
+        return if (n > 0) sum * 100.0 / n else null
+    }
+
+    /** Last resort: each online core's clock between its minimum and maximum. A rough load estimate. */
+    fun clockLoad(cores: Map<Int, CoreState>?): Double? {
+        val usable = cores?.values?.filter { it.freq >= 0 && it.max > it.min && it.min >= 0 }.orEmpty()
+        if (usable.isEmpty()) return null
+        return usable.sumOf { ((it.freq - it.min).toDouble() / (it.max - it.min)).coerceIn(0.0, 1.0) } * 100.0 / usable.size
+    }
+
     // Parsing validates syntax and range only. It cannot certify the driver or freshness.
     fun gpuPercent(raw: String): Double? =
         percent.matchEntire(raw.trim())?.groupValues?.get(1)?.toDoubleOrNull()?.takeIf { it in 0.0..100.0 }
@@ -80,6 +125,14 @@ internal class CpuWindow {
     var reason = "Warming up"
         private set
 
+    companion object {
+        fun stale(elapsed: Long, awake: Long, intervalMs: Long, acrossSleep: Boolean): Boolean {
+            if (elapsed <= 0 || awake <= 0) return true
+            return if (acrossSleep) awake > intervalMs * 3 || elapsed < awake - 10
+                else elapsed > intervalMs * 3 / 2 || elapsed - awake !in -10L..100L
+        }
+    }
+
     fun reset() {
         previous = null
         reason = "Warming up"
@@ -102,9 +155,7 @@ internal class CpuWindow {
         if (last == null || source != last.source) return null
         val elapsed = elapsedMs - last.elapsedMs
         val awake = uptimeMs - last.uptimeMs
-        val stale = if (acrossSleep) awake > intervalMs * 3 || elapsed < awake - 10
-            else elapsed > intervalMs * 3 / 2 || elapsed - awake !in -10L..100L
-        if (elapsed <= 0 || awake <= 0 || stale) {
+        if (stale(elapsed, awake, intervalMs, acrossSleep)) {
             reason = "Stale or asleep. Taking a new baseline"
             return null
         }
