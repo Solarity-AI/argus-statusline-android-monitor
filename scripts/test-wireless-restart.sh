@@ -3,9 +3,11 @@
 # and the emulator network approved if required. Reboots it and cycles emulator Wi-Fi.
 set -euo pipefail
 : "${ANDROID_SERIAL:?Choose a disposable emulator}"
-[[ "$ANDROID_SERIAL" =~ ^emulator-[0-9]+$ ]] || { echo "Requires an emulator"; exit 1; }
+[[ "$ANDROID_SERIAL" =~ ^emulator-[0-9]+$ ]] || { echo "Set ANDROID_SERIAL to a disposable emulator, such as emulator-5554 from 'adb devices'." >&2; exit 1; }
 device() { adb -s "$ANDROID_SERIAL" "$@"; }
-[[ "$(device shell getprop ro.kernel.qemu | tr -d '\r')" == 1 ]] || exit 1
+[[ "$(device shell getprop ro.kernel.qemu | tr -d '\r')" == 1 ]] || {
+    echo "$ANDROID_SERIAL is not a running emulator. Start one and set ANDROID_SERIAL to its name in 'adb devices'." >&2; exit 1
+}
 package=ai.solarity.statusline.debug
 control() {
     device shell content call --uri "content://$package.helper" --method wireless_debugging --arg "$1"

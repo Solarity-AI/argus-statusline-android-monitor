@@ -14,6 +14,9 @@ set -euo pipefail
 uri=content://ai.solarity.statusline.helper
 out="${1:-statusline-export-$(date +%Y-%m-%d-%H-%M)}"
 
+if [[ -z "${ANDROID_SERIAL:-}" ]] && (( $(adb devices 2>/dev/null | awk 'NR > 1 && $2 == "device"' | wc -l) > 1 )); then
+    echo "More than 1 phone is connected: set ANDROID_SERIAL to 1 serial from 'adb devices'." >&2; exit 10
+fi
 [[ "$(adb get-state 2>/dev/null)" == device ]] || { echo "No phone is connected through adb." >&2; exit 9; }
 reply="$(adb shell "content call --uri $uri --method export" | tr -d '\r')"
 [[ "$reply" == *files=* ]] || { echo "StatusLine did not export: $reply" >&2; exit 3; }

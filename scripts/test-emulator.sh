@@ -2,9 +2,11 @@
 # Disposable emulator only. Runs the instrumentation on 1 explicit transport.
 set -euo pipefail
 : "${ANDROID_SERIAL:?Choose the disposable emulator}"
-[[ "$ANDROID_SERIAL" =~ ^emulator-[0-9]+$ ]] || { echo "Requires a disposable emulator"; exit 1; }
+[[ "$ANDROID_SERIAL" =~ ^emulator-[0-9]+$ ]] || { echo "Set ANDROID_SERIAL to a disposable emulator, such as emulator-5554 from 'adb devices'." >&2; exit 1; }
 device() { adb -s "$ANDROID_SERIAL" "$@"; }
-[[ "$(device shell getprop ro.kernel.qemu | tr -d '\r')" == 1 ]] || exit 1
+[[ "$(device shell getprop ro.kernel.qemu | tr -d '\r')" == 1 ]] || {
+    echo "$ANDROID_SERIAL is not a running emulator. Start one and set ANDROID_SERIAL to its name in 'adb devices'." >&2; exit 1
+}
 ./gradlew :app:testDebugUnitTest :app:lintDebug :app:assembleDebug :app:assembleDebugAndroidTest
 device install -r app/build/outputs/apk/debug/app-debug.apk
 device install -r app/build/outputs/apk/androidTest/debug/app-debug-androidTest.apk

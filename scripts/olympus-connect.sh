@@ -11,6 +11,9 @@
 # keeps it encrypted with an Android Keystore key.
 set -euo pipefail
 uri=content://ai.solarity.statusline.helper
+if [[ -z "${ANDROID_SERIAL:-}" ]] && (( $(adb devices 2>/dev/null | awk 'NR > 1 && $2 == "device"' | wc -l) > 1 )); then
+    echo "More than 1 phone is connected: set ANDROID_SERIAL to 1 serial from 'adb devices'." >&2; exit 10
+fi
 [[ "$(adb get-state 2>/dev/null)" == device ]] || { echo "No phone is connected through adb." >&2; exit 9; }
 
 if [[ "${1:-}" == --off ]]; then
@@ -31,4 +34,8 @@ sleep 1
 adb shell "content call --uri $uri --method olympus --extra 'url:s:${url//:/\\:}' --extra collector:s:$collector --extra 'name:s:$name' --extra on:b:true" | tr -d '\r'
 reply="$(adb shell "content call --uri $uri --method olympus_send" | tr -d '\r')"
 echo "$reply"
-[[ "$reply" == *status=200* ]] && echo "Olympus accepted the heartbeat." || { echo "Olympus did not accept it; check the address, id and token." >&2; exit 3; }
+if [[ "$reply" == *status=200* ]]; then
+    echo "Olympus accepted the heartbeat."
+else
+    echo "Olympus did not accept it; check the address, id and token." >&2; exit 3
+fi
