@@ -1,0 +1,29 @@
+{
+  "$schema": "https://json.schemastore.org/claude-code-settings.json",
+  "permissions": {
+    "allow": [
+      "Bash(./gradlew :app:testDebugUnitTest)",
+      "Bash(./gradlew :app:lintDebug)",
+      "Bash(./gradlew :app:testDebugUnitTest :app:lintDebug)",
+      "Bash(./gradlew :app:assembleDebug)",
+      "Bash(node --test scripts/nightly-release.test.mjs)",
+      "Bash(shellcheck --severity=warning scripts/*.sh)",
+      "Bash(git status *)",
+      "Bash(git diff *)",
+      "Bash(git log *)",
+      "Bash(gh pr view *)",
+      "Bash(gh pr checks *)",
+      "Bash(gh run view *)"
+    ],
+    "deny": [
+      "Read(./**/*.jks)",
+      "Read(./**/*.keystore)",
+      "Read(./**/*.p12)",
+      "Read(./**/*.pem)",
+      "Read(./**/*.env)",
+      "Read(./local.properties)",
+      "Edit(./gradle/wrapper/gradle-wrapper.jar)",
+      "Edit(./app/src/main/assets/shizuku-LICENSE.txt)"
+    ]
+  }
+}
