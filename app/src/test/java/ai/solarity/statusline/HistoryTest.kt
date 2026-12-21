@@ -163,4 +163,11 @@ class HistoryTest {
         assertTrue(json.startsWith("{\"app\":\"StatusLine\",\"version\":\"1.1.0\",\"samples\":[{\"at_ms\":1000,\"cpu_pct\":12.50,\"gpu_pct\":null"))
         assertTrue(json.contains("\"detail\":\"say \\\"hi\\\"\""))
     }
+
+    @Test fun csvQuotesACarriageReturnSoItStaysInItsRow() {
+        // Issue #10: a field with a bare \r was written unquoted and split the row in spreadsheets.
+        val a = Alert(2, Alert.KILL, Alert.WARNING, 1000, 2000, null, null, "line 1\rline 2")
+        val csv = StringWriter().also { Export.alertsCsv(listOf(a), it) }.toString()
+        assertTrue(csv.endsWith(",\"line 1\rline 2\"\n"))
+    }
 }

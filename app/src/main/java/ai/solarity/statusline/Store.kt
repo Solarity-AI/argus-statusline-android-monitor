@@ -168,7 +168,8 @@ internal object Export {
         null -> ""
         is Boolean -> if (v) "1" else "0"
         is Double -> "%.2f".format(java.util.Locale.ROOT, v)
-        is String -> if (v.any { it == ',' || it == '"' || it == '\n' }) "\"" + v.replace("\"", "\"\"") + "\"" else v
+        // RFC 4180: a carriage return also ends a row in spreadsheets, so it needs quotes too (#10).
+        is String -> if (v.any { it == ',' || it == '"' || it == '\n' || it == '\r' }) "\"" + v.replace("\"", "\"\"") + "\"" else v
         else -> v.toString()
     }
 

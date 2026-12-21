@@ -53,7 +53,8 @@ internal object HistoryMath {
     /** Axis and value label for a speed in bytes per second, K = 1000, the same as the status bar. */
     fun speed(bytesPerSecond: Double): String {
         val k = bytesPerSecond / KILO
-        if (k < KILO) return trim(k) + " K/s"
+        // Switch on the rounded value, as CounterMath.speed does, so 999.5 K/s never reads "1000 K/s" (#10).
+        if (k < KILO - 0.5) return trim(k) + " K/s"
         return trim(k / KILO) + " M/s"
     }
 
