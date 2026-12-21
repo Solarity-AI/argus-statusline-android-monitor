@@ -27,21 +27,25 @@ object Bridge {
         if (manager() == null) return START
         if (!busy.compareAndSet(false, true)) return "Checking Shizuku access"
         Thread {
-            val result = requests.run {
-                val service = manager() ?: return@run START
-                when {
-                    Shizuku.getUid() != SHELL_UID -> "Only wireless debugging mode is supported"
-                    Shizuku.getVersion() < 13 -> "Update Shizuku to version 13 or newer"
-                    service.checkSelfPermission() -> "Shizuku access granted"
-                    service.shouldShowRequestPermissionRationale() ->
-                        "Allow StatusLine under Authorized applications in Shizuku"
-                    else -> {
-                        Shizuku.requestPermission(REQUEST)
-                        "Allow access in Shizuku to test restricted counters"
+            // Reset in finally: a throw here must not leave every later request "Checking Shizuku access".
+            val result = try {
+                requests.run {
+                    val service = manager() ?: return@run START
+                    when {
+                        Shizuku.getUid() != SHELL_UID -> "Only wireless debugging mode is supported"
+                        Shizuku.getVersion() < 13 -> "Update Shizuku to version 13 or newer"
+                        service.checkSelfPermission() -> "Shizuku access granted"
+                        service.shouldShowRequestPermissionRationale() ->
+                            "Allow StatusLine under Authorized applications in Shizuku"
+                        else -> {
+                            Shizuku.requestPermission(REQUEST)
+                            "Allow access in Shizuku to test restricted counters"
+                        }
                     }
-                }
-            } ?: "Shizuku did not respond. Restart it and retry."
-            busy.set(false)
+                } ?: "Shizuku did not respond. Restart it and retry."
+            } finally {
+                busy.set(false)
+            }
             activity.runOnUiThread {
                 if (!activity.isDestroyed && !activity.isFinishing) {
                     Toast.makeText(activity, result, Toast.LENGTH_LONG).show()

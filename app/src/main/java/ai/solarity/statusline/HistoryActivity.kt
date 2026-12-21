@@ -363,6 +363,7 @@ class HistoryActivity : Activity() {
     private fun showAlerts(result: Result<AlertPage>) {
         list.removeAllViews()
         val data = result.getOrElse {
+            android.util.Log.w("StatusLineHistory", "Alerts not read", it)
             countLine.text = "History unavailable"
             list.append(note("Could not read the local history. Close and reopen this screen."), 12)
             return
@@ -455,6 +456,7 @@ class HistoryActivity : Activity() {
 
     private fun showCharts(result: Result<ChartResult>) {
         val data = result.getOrElse {
+            android.util.Log.w("StatusLineHistory", "Readings not read", it)
             chartNote.text = "Could not read the local readings. Close and reopen this screen."
             return
         }

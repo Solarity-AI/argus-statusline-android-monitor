@@ -75,11 +75,15 @@ internal object ShellLog {
     fun kills(sinceMs: Long): String {
         if (sinceMs <= 0) return "invalid"
         val since = "%d.%03d".format(java.util.Locale.ROOT, sinceMs / 1000, sinceMs % 1000)
-        return try {
-            val process = ProcessBuilder(
+        val process = try {
+            ProcessBuilder(
                 "/system/bin/logcat", "-b", "main", "-b", "events", "-d", "-v", "epoch", "-T", since,
                 "-s", "lowmemorykiller:I", "killinfo:I", "am_proc_died:I"
             ).redirectErrorStream(true).start()
+        } catch (_: Exception) {
+            return "read error"
+        }
+        return try {
             val out = StringBuilder()
             process.inputStream.bufferedReader().use { reader ->
                 val buffer = CharArray(8192)
@@ -89,10 +93,13 @@ internal object ShellLog {
                     out.append(buffer, 0, minOf(n, LIMIT - out.length))
                 }
             }
-            if (!process.waitFor(3, java.util.concurrent.TimeUnit.SECONDS)) process.destroy()
+            process.waitFor(3, java.util.concurrent.TimeUnit.SECONDS)
             out.toString()
         } catch (_: Exception) {
             "read error"
+        } finally {
+            // Also on a read error: a logcat child left running holds its pipe and a process slot.
+            process.destroy()
         }
     }
 }
