@@ -4,6 +4,7 @@ import org.junit.Assert.*
 import org.junit.Test
 import java.util.concurrent.CountDownLatch
 import java.util.concurrent.TimeUnit
+import java.util.concurrent.atomic.AtomicBoolean
 
 class CounterTest {
     private val first = "cpu 100 0 20 800 20 10 10 10 9 0"
@@ -184,6 +185,46 @@ class CounterTest {
                 assertNull(it, CounterMath.gpuLoad(it))
                 assertEquals("--", CounterMath.display(CounterMath.gpuLoad(it)))
             }
+    }
+
+    // Regression (#7): an Adreno driver that keeps returning "0 0" showed G 0% while the GPU drew.
+    // kgsl clears both nodes when they are read with the GPU off, so "0 0" is not a reading by itself.
+    @Test fun aZeroZeroPairIsNotShownAsIdleBeforeTheDriverReportedAWindow() {
+        val gpu = GpuReading(AtomicBoolean())
+        val dead = gpu.sample("      0       0\n") { "missing" }
+        assertNull(dead.load)
+        assertEquals("--", CounterMath.display(dead.load))
+        assertNull(gpu.sample("0 0") { "0 %\n" }.load)
+    }
+
+    @Test fun aZeroZeroPairFallsBackToTheDriverPercentage() {
+        val pick = GpuReading(AtomicBoolean()).sample("0 0") { "37 %\n" }
+        assertEquals(37.0, pick.load!!, 0.0)
+        assertTrue(pick.fromPercent)
+    }
+
+    @Test fun aZeroZeroPairIsIdleOnceTheDriverHasReportedAWindow() {
+        val driver = AtomicBoolean()
+        val gpu = GpuReading(driver)
+        assertEquals(40.0, gpu.sample("10 25") { error("pair is enough") }.load!!, 0.0)
+        assertEquals(0.0, gpu.sample("0 0") { "0 %" }.load!!, 0.0)
+        assertEquals(0.0, gpu.sample("0 0") { "missing" }.load!!, 0.0)
+        // A paused monitor, a reconnect or the history recorder's own reader still knows this driver.
+        assertEquals(0.0, GpuReading(driver).sample("0 0") { "missing" }.load!!, 0.0)
+        assertNull(GpuReading(AtomicBoolean()).sample("0 0") { "missing" }.load)
+    }
+
+    @Test fun anIdleButLiveWindowCountsAsAReportedWindow() {
+        val gpu = GpuReading(AtomicBoolean())
+        assertEquals(0.0, gpu.sample("0 1000000") { error("pair is enough") }.load!!, 0.0)
+        assertEquals(0.0, gpu.sample("0 0") { "missing" }.load!!, 0.0)
+    }
+
+    @Test fun withoutAPairThePercentageIsUsedAsBefore() {
+        val gpu = GpuReading(AtomicBoolean())
+        assertEquals(0.0, gpu.sample("missing") { "0 %" }.load!!, 0.0)
+        assertEquals(12.5, gpu.sample("denied") { "12.5" }.load!!, 0.0)
+        assertNull(gpu.sample("denied") { "denied" }.load)
     }
 
     // Regression: C stayed "--" because a denied /proc/stat read could only fall back to Shizuku.

@@ -40,6 +40,7 @@ class Counters(context: Context, private val periodMs: Long? = null, onInvalidat
     private val link = ShellLink(app, onInvalidated)
     private val blocked = EnumMap<Node, String>(Node::class.java)
     private val network = NetWindow()
+    private val graphics = GpuReading()
     private var generation = link.version
 
     internal data class Access(val raw: String, val source: String, val shell: Boolean)
@@ -51,17 +52,15 @@ class Counters(context: Context, private val periodMs: Long? = null, onInvalidat
         return choose(direct, { HelperLink.read(node) }, { link.read(node) })
     }
 
-    /** Busy and total time first. The percentage file is the fallback when the pair is absent. */
-    private fun gpu(): Triple<Double?, String, Boolean> {
+    /** Busy and total time first. The percentage file is the fallback; [GpuReading] decides. */
+    private fun gpu(): Triple<GpuPick, String, Boolean> {
         val pair = read(Node.PAIR)
-        CounterMath.gpuLoad(pair.raw)?.let {
-            return Triple(it, "gpubusy · ${pair.source} · ${pair.raw}", pair.shell)
-        }
-        val percent = read(Node.PERCENT)
-        return Triple(
-            CounterMath.gpuPercent(percent.raw),
-            "gpu_busy_percentage · ${percent.source} · ${percent.raw} · gpubusy ${pair.raw}", percent.shell
-        )
+        var percent: Access? = null
+        val pick = graphics.sample(pair.raw) { read(Node.PERCENT).also { percent = it }.raw }
+        val used = percent
+        return if (pick.fromPercent && used != null) Triple(
+            pick, "gpu_busy_percentage · ${used.source} · ${used.raw} · gpubusy ${pair.raw}", used.shell
+        ) else Triple(pick, "gpubusy · ${pair.source} · ${pair.raw}", pair.shell || used?.shell == true)
     }
 
     fun sample(): Reading {
@@ -73,7 +72,8 @@ class Counters(context: Context, private val periodMs: Long? = null, onInvalidat
             acrossSleep = periodMs != null
         )
         val percent = pick.value
-        val (load, graphicsSource, graphicsShell) = gpu()
+        val (gpuPick, graphicsSource, graphicsShell) = gpu()
+        val load = gpuPick.load
         val (down, up) = network.sample(TrafficStats.getTotalRxBytes(), TrafficStats.getTotalTxBytes(), at)
         val info = memory.run { ActivityManager.MemoryInfo().also { am?.getMemoryInfo(it) } }
         val used = info?.let { CounterMath.ram(it.totalMem, it.availMem) }
@@ -87,7 +87,7 @@ class Counters(context: Context, private val periodMs: Long? = null, onInvalidat
             if (lost && pick.shell) appendLine("Connection changed. Taking a new baseline.")
             else appendLine(pick.reason)
             appendLine("G $graphics · $graphicsSource")
-            appendLine("Last complete driver window. 0 and 0 means the GPU was powered down.")
+            appendLine(gpuPick.reason)
             append("R $ram · MemoryInfo · ")
             if (info != null && used != null) {
                 append("${info.totalMem} total · ${info.availMem} available bytes")
