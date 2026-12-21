@@ -141,6 +141,10 @@ internal class GpuDriver {
      * windows. Under light, bursty load the GPU sleeps between bursts and windows come further apart
      * (5 s at 20% on-time), so the hold grows to [SPACING_FACTOR] times the longest of the last
      * [GAPS_KEPT] measured gaps, up to [MAX_HOLD_MS].
+     *
+     * The hold runs from the read that saw the window, which can come up to 1 refresh (1 s) after the
+     * load stopped, so both ends sit halfway between 1 s reads: 0% shows 1 read after the hold, within
+     * 4 s (heavy) and 11 s (light) of the stop, and a read 0.5 s late still counts as held.
      */
     val holdMs: Long get() = synchronized(lock) { holdLocked() }
 
@@ -155,12 +159,15 @@ internal class GpuDriver {
         // not the spacing, and must not slow the return to 0% after the load stops. A cleared read
         // right after a window (the history recorder reading just after the live row) says only that
         // another reader took it; under heavy load a new window is ready about 1.1 s later.
+        // A gap short enough for the shortest hold proves the spacing is short now, late clear or not:
+        // it pushes out a long gap left by windows another reader took (the owner's adb reads), which
+        // would otherwise hold G for the rest of a heavy load and delay 0% after it stops.
         if (previous != null) {
             val gap = atMs - previous.atMs
             val late = clearedAt?.let { it - previous.atMs >= LATE_CLEAR_MS } == true
             when {
                 gap > MAX_HOLD_MS -> gaps.clear() // an idle stretch or a pause, not spacing: a new load starts
-                gap > 0 && late -> {
+                gap > 0 && (late || gap <= SHORT_GAP_MS) -> {
                     gaps.addLast(gap)
                     while (gaps.size > GAPS_KEPT) gaps.removeFirst()
                 }
@@ -185,11 +192,13 @@ internal class GpuDriver {
     }
 
     companion object {
-        /** The shortest hold: 2 late windows under heavy load, so G shows 0% within 4 s after it. */
-        const val HOLD_MS = 3_000L
-        /** The longest hold: covers windows down to 15% GPU on-time; G shows 0% within 10 s after it. */
-        const val MAX_HOLD_MS = 10_000L
+        /** The shortest hold: 2 missed 1 s reads under heavy load; G shows 0% within 4 s of the stop. */
+        const val HOLD_MS = 2_500L
+        /** The longest hold: covers windows down to about 16% GPU on-time; 0% within 11 s of the stop. */
+        const val MAX_HOLD_MS = 9_500L
         const val SPACING_FACTOR = 1.5
+        /** A gap whose spacing needs no more than the shortest hold. */
+        val SHORT_GAP_MS = (HOLD_MS / SPACING_FACTOR).toLong()
         const val GAPS_KEPT = 3
         /** Later than a heavy-load window (1 s of GPU time plus devfreq's polling lag) after the last one. */
         const val LATE_CLEAR_MS = 1_500L
@@ -206,7 +215,7 @@ internal class GpuDriver {
  * gen8 line) clear it whenever no GPU work is in flight, which happens between frames under load,
  * so any read can take the window and the next read within the same second gets 0 and 0.
  * 0 and 0 (or 0 % from the percentage file) therefore means "no new window since the last read":
- * G keeps the newest window for [GpuDriver.holdMs] (3 s, longer when the driver's windows come further
+ * G keeps the newest window for [GpuDriver.holdMs] (2.5 s, longer when the driver's windows come further
  * apart under light, bursty load), then shows 0% once this driver has shown it
  * publishes windows, and `--` before that, never a 0 from a dead source.
  */
