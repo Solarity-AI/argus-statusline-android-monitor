@@ -1,6 +1,6 @@
 import {test} from 'node:test';
 import assert from 'node:assert/strict';
-import {dallasParts, decide, nextVersion, releaseFacts} from './nightly-release.mjs';
+import {apkVersionCode, dallasParts, decide, nextVersion, releaseFacts} from './nightly-release.mjs';
 
 const base = {lastTag: 'v1.2.2', commitsSinceLast: 1, releaseTimes: []};
 
@@ -46,4 +46,17 @@ test('the last tag is the highest version; drafts and other tags never count', (
   assert.equal(f.lastTag, 'v1.2.3');
   assert.deepEqual(f.releaseTimes, [older.published_at, nightly.published_at]);
   assert.throws(() => releaseFacts([draft]), /no earlier release tag/);
+});
+// Issue #11: Android refuses an update whose versionCode is lower than the installed one.
+test('versionCode always rises above the last shipped APK, even after a version bump on main', () => {
+  // Nightlies from main at 1.2.2 (code 6) ship v1.2.3 = 7, v1.2.4 = 8, v1.2.5 = 9; main never learns those codes.
+  assert.deepEqual(nextVersion('v1.2.4', '1.2.2', 6, 8), {tag: 'v1.2.5', code: 9});
+  // Then main is bumped by hand to 1.2.6 / 7 or 1.3.0 / 7: the next release must still be above 9.
+  assert.deepEqual(nextVersion('v1.2.5', '1.2.6', 7, 9), {tag: 'v1.2.6', code: 10});
+  assert.deepEqual(nextVersion('v1.2.5', '1.3.0', 7, 9), {tag: 'v1.3.0', code: 10});
+  assert.deepEqual(nextVersion('v1.2.5', '1.2.2', 6, 9), {tag: 'v1.2.6', code: 10});
+});
+test('reads versionCode from aapt2 badging output', () => {
+  assert.equal(apkVersionCode("package: name='ai.solarity.statusline' versionCode='9' versionName='1.2.5' platformBuildVersionName='16'"), 9);
+  assert.throws(() => apkVersionCode('ERROR: dump failed'), /no versionCode/);
 });

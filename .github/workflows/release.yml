@@ -84,6 +84,13 @@ jobs:
           [ -n "$VERSION_CODE" ] && extra=(-PstatuslineVersionCode="$VERSION_CODE" -PstatuslineVersionName="${TAG#v}")
           ./gradlew --no-daemon "${extra[@]}" :app:testDebugUnitTest :app:assembleRelease
 
+      # A tag push uses the code in build.gradle.kts, which nightlies never raise (#11).
+      - name: Check the versionCode rises
+        if: github.event_name == 'push'
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: node scripts/nightly-release.mjs check-code app/build/outputs/apk/release/app-release-unsigned.apk "$TAG"
+
       - name: Sign the APK
         env:
           KEYSTORE_B64: ${{ secrets.STATUSLINE_KEYSTORE_B64 }}
