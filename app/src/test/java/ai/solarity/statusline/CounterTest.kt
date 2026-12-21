@@ -4,7 +4,6 @@ import org.junit.Assert.*
 import org.junit.Test
 import java.util.concurrent.CountDownLatch
 import java.util.concurrent.TimeUnit
-import java.util.concurrent.atomic.AtomicBoolean
 
 class CounterTest {
     private val first = "cpu 100 0 20 800 20 10 10 10 9 0"
@@ -187,44 +186,117 @@ class CounterTest {
             }
     }
 
+
+    /**
+     * kgsl's busy window as kgsl_pwrctrl.c keeps it. A read of either node clears it: the older rule
+     * only while the GPU is powered off, the newer one (gfx-kernel.lnx.16.0) whenever no work is in flight.
+     */
+    private class FakeKgsl(private val clearsBetweenFrames: Boolean) {
+        private var busy = 0L
+        private var total = 0L
+        var powered = true
+        val inFlight = false // a 1 s read loop almost never lands inside a frame
+
+        fun publish(busy: Long, total: Long) {
+            this.busy = busy
+            this.total = total
+        }
+
+        private fun clear() {
+            if (if (clearsBetweenFrames) !inFlight else !powered) { busy = 0; total = 0 }
+        }
+
+        fun pair() = "%7d %7d\n".format(busy, total).also { clear() }
+        fun percent() = "${if (total != 0L) busy * 100 / total else 0} %\n".also { clear() }
+    }
+
+    private val bothRules = listOf(false, true)
+
     // Regression (#7): an Adreno driver that keeps returning "0 0" showed G 0% while the GPU drew.
-    // kgsl clears both nodes when they are read with the GPU off, so "0 0" is not a reading by itself.
     @Test fun aZeroZeroPairIsNotShownAsIdleBeforeTheDriverReportedAWindow() {
-        val gpu = GpuReading(AtomicBoolean())
-        val dead = gpu.sample("      0       0\n") { "missing" }
+        val gpu = GpuReading(GpuDriver())
+        val dead = gpu.sample("      0       0\n", 0) { "missing" }
         assertNull(dead.load)
         assertEquals("--", CounterMath.display(dead.load))
-        assertNull(gpu.sample("0 0") { "0 %\n" }.load)
+        assertNull(gpu.sample("0 0", 1000) { "0 %\n" }.load)
     }
 
     @Test fun aZeroZeroPairFallsBackToTheDriverPercentage() {
-        val pick = GpuReading(AtomicBoolean()).sample("0 0") { "37 %\n" }
+        val pick = GpuReading(GpuDriver()).sample("0 0", 0) { "37 %\n" }
         assertEquals(37.0, pick.load!!, 0.0)
         assertTrue(pick.fromPercent)
     }
 
+    // Regression (#41): the gen8 driver line clears the window on any read between frames, so under
+    // load every 2nd read (and the history recorder's read right after the live row's) got "0 0"
+    // and G dropped to 0% while the GPU was 60% busy.
+    @Test fun underLoadGFollowsTheDriverWindowWhicheverRuleClearsIt() {
+        bothRules.forEach { clears ->
+            val node = FakeKgsl(clears)
+            val driver = GpuDriver()
+            val live = GpuReading(driver)
+            val recorder = GpuReading(driver)
+            var nextWindow = 0L
+            for (at in 50L..10_050L step 1000) {
+                // kgsl closes a window after 1 s of GPU time plus devfreq's polling lag.
+                while (nextWindow <= at) { node.publish(600_000, 1_000_000); nextWindow += 1100 }
+                val shown = live.sample(node.pair(), at) { node.percent() }
+                assertEquals("clears=$clears live at $at ms", 60.0, shown.load!!, 0.0)
+                val stored = recorder.sample(node.pair(), at + 10) { node.percent() }
+                assertEquals("clears=$clears recorder at $at ms", 60.0, stored.load!!, 0.0)
+            }
+        }
+    }
+
+    @Test fun aPercentageOnlyReaderKeepsTheWindowTheDriverCleared() {
+        val node = FakeKgsl(clearsBetweenFrames = true)
+        val gpu = GpuReading(GpuDriver())
+        node.publish(250_000, 1_000_000)
+        assertEquals(25.0, gpu.sample("denied", 0) { node.percent() }.load!!, 0.0)
+        val held = gpu.sample("denied", 1000) { node.percent() }
+        assertEquals(25.0, held.load!!, 0.0)
+        assertTrue(held.fromPercent)
+        assertEquals(0.0, gpu.sample("denied", 3001) { node.percent() }.load!!, 0.0)
+    }
+
+    @Test fun afterTheLoadStopsGShowsIdleOnceTheLastWindowIsOlderThanTheHold() {
+        bothRules.forEach { clears ->
+            val node = FakeKgsl(clears)
+            val gpu = GpuReading(GpuDriver())
+            node.publish(400_000, 1_000_000)
+            assertEquals(40.0, gpu.sample(node.pair(), 0) { node.percent() }.load!!, 0.0)
+            node.powered = false
+            assertEquals("clears=$clears", 40.0, gpu.sample(node.pair(), 1000) { node.percent() }.load!!, 0.0)
+            assertEquals("clears=$clears", 40.0, gpu.sample(node.pair(), 2500) { node.percent() }.load!!, 0.0)
+            assertEquals("clears=$clears", 0.0, gpu.sample(node.pair(), 4001) { node.percent() }.load!!, 0.0)
+        }
+    }
+
     @Test fun aZeroZeroPairIsIdleOnceTheDriverHasReportedAWindow() {
-        val driver = AtomicBoolean()
+        val driver = GpuDriver()
         val gpu = GpuReading(driver)
-        assertEquals(40.0, gpu.sample("10 25") { error("pair is enough") }.load!!, 0.0)
-        assertEquals(0.0, gpu.sample("0 0") { "0 %" }.load!!, 0.0)
-        assertEquals(0.0, gpu.sample("0 0") { "missing" }.load!!, 0.0)
+        assertEquals(40.0, gpu.sample("10 25", 0) { error("pair is enough") }.load!!, 0.0)
+        // Within the hold "0 0" means "no new window since the last read", not idle.
+        assertEquals(40.0, gpu.sample("0 0", 1000) { "0 %" }.load!!, 0.0)
+        assertEquals(0.0, gpu.sample("0 0", 3001) { "0 %" }.load!!, 0.0)
+        assertEquals(0.0, gpu.sample("0 0", 4000) { "missing" }.load!!, 0.0)
         // A paused monitor, a reconnect or the history recorder's own reader still knows this driver.
-        assertEquals(0.0, GpuReading(driver).sample("0 0") { "missing" }.load!!, 0.0)
-        assertNull(GpuReading(AtomicBoolean()).sample("0 0") { "missing" }.load)
+        assertEquals(0.0, GpuReading(driver).sample("0 0", 4000) { "missing" }.load!!, 0.0)
+        assertNull(GpuReading(GpuDriver()).sample("0 0", 4000) { "missing" }.load)
     }
 
     @Test fun anIdleButLiveWindowCountsAsAReportedWindow() {
-        val gpu = GpuReading(AtomicBoolean())
-        assertEquals(0.0, gpu.sample("0 1000000") { error("pair is enough") }.load!!, 0.0)
-        assertEquals(0.0, gpu.sample("0 0") { "missing" }.load!!, 0.0)
+        val gpu = GpuReading(GpuDriver())
+        assertEquals(0.0, gpu.sample("0 1000000", 0) { error("pair is enough") }.load!!, 0.0)
+        assertEquals(0.0, gpu.sample("0 0", 1000) { "missing" }.load!!, 0.0)
+        assertEquals(0.0, gpu.sample("0 0", 5000) { "missing" }.load!!, 0.0)
     }
 
     @Test fun withoutAPairThePercentageIsUsedAsBefore() {
-        val gpu = GpuReading(AtomicBoolean())
-        assertEquals(0.0, gpu.sample("missing") { "0 %" }.load!!, 0.0)
-        assertEquals(12.5, gpu.sample("denied") { "12.5" }.load!!, 0.0)
-        assertNull(gpu.sample("denied") { "denied" }.load)
+        val gpu = GpuReading(GpuDriver())
+        assertEquals(0.0, gpu.sample("missing", 0) { "0 %" }.load!!, 0.0)
+        assertEquals(12.5, gpu.sample("denied", 1000) { "12.5" }.load!!, 0.0)
+        assertNull(gpu.sample("denied", 2000) { "denied" }.load)
     }
 
     // Regression: C stayed "--" because a denied /proc/stat read could only fall back to Shizuku.

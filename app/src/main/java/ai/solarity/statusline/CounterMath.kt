@@ -1,6 +1,7 @@
 package ai.solarity.statusline
 
 import java.util.concurrent.atomic.AtomicBoolean
+import java.util.concurrent.atomic.AtomicReference
 import kotlin.math.roundToInt
 
 internal object CounterMath {
@@ -121,33 +122,67 @@ internal object CounterMath {
 internal data class GpuPick(val load: Double?, val fromPercent: Boolean, val reason: String)
 
 /**
- * G from the kgsl driver: busy and total time first, then the percentage file.
- *
- * kgsl publishes a window only after 1 s of GPU on-time, and a read of either node while the GPU is
- * off clears it to 0 and 0 (`gpubusy_show` and `_gpu_busy_show` in kgsl_pwrctrl.c). So 0 and 0 means
- * "no complete window since the last read", not a measured 0. It counts as idle only once this
- * driver has shown it publishes windows; until then G shows `--`, never a 0 from a dead source.
- * That is a fact about the phone, so [live] is shared by every reader in the process and survives
- * pauses, reconnects and the history recorder's own reader.
+ * What this phone's kgsl driver has shown: whether it publishes windows at all, and its newest
+ * window. Both are facts about the phone and every read can clear the driver's copy, so 1 instance
+ * is shared by every reader in the process (live row, history recorder, pauses and reconnects).
  */
-internal class GpuReading(private val live: AtomicBoolean = driverPublished) {
-    companion object {
-        private val driverPublished = AtomicBoolean(false)
+internal class GpuDriver {
+    private data class Window(val load: Double, val atMs: Long)
+
+    private val published = AtomicBoolean(false)
+    private val last = AtomicReference<Window?>(null)
+
+    val live: Boolean get() = published.get()
+
+    fun window(load: Double, atMs: Long) {
+        published.set(true)
+        last.set(Window(load, atMs))
     }
 
-    fun sample(pair: String, percent: () -> String): GpuPick {
+    /** The newest window and its age in ms, while it is at most [HOLD_MS] old. */
+    fun recent(atMs: Long): Pair<Double, Long>? {
+        val seen = last.get() ?: return null
+        val age = atMs - seen.atMs
+        return if (age in 0..HOLD_MS) seen.load to age else null
+    }
+
+    companion object {
+        /** kgsl closes a window every 1 s of GPU on-time, so 3 s covers 2 late windows. */
+        const val HOLD_MS = 3_000L
+        val phone = GpuDriver()
+    }
+}
+
+/**
+ * G from the kgsl driver: busy and total time first, then the percentage file.
+ *
+ * kgsl publishes a window only after 1 s of GPU on-time (`kgsl_pwrctrl_busy_time`), and a read of
+ * either node may clear it to 0 and 0 (`gpubusy_show` and `_gpu_busy_show` in kgsl_pwrctrl.c).
+ * Older drivers clear it only while the GPU is powered off. Newer ones (gfx-kernel.lnx.16.0, the
+ * gen8 line) clear it whenever no GPU work is in flight, which happens between frames under load,
+ * so any read can take the window and the next read within the same second gets 0 and 0.
+ * 0 and 0 (or 0 % from the percentage file) therefore means "no new window since the last read":
+ * G keeps the newest window for [GpuDriver.HOLD_MS], then shows 0% once this driver has shown it
+ * publishes windows, and `--` before that, never a 0 from a dead source.
+ */
+internal class GpuReading(private val driver: GpuDriver = GpuDriver.phone) {
+    fun sample(pair: String, atMs: Long, percent: () -> String): GpuPick {
         CounterMath.gpuInterval(pair)?.let {
-            live.set(true)
+            driver.window(it, atMs)
             return GpuPick(it, false, "Last complete driver window.")
         }
         val noWindow = CounterMath.gpuLoad(pair) == 0.0
         val share = CounterMath.gpuPercent(percent())
-        if (!noWindow) return GpuPick(share, true, "No busy and total pair. Driver percentage.")
         if (share != null && share > 0) {
-            live.set(true)
-            return GpuPick(share, true, "No window in the pair (0 and 0). Driver percentage.")
+            driver.window(share, atMs)
+            val why = if (noWindow) "No window in the pair (0 and 0)." else "No busy and total pair."
+            return GpuPick(share, true, "$why Driver percentage.")
         }
-        return if (live.get()) GpuPick(0.0, share != null, "0 and 0: the GPU was powered down since the last window.")
+        if (noWindow || share == 0.0) driver.recent(atMs)?.let { (load, age) ->
+            return GpuPick(load, !noWindow, "No new driver window since the last read. Last window, $age ms old.")
+        }
+        if (!noWindow) return GpuPick(share, true, "No busy and total pair. Driver percentage.")
+        return if (driver.live) GpuPick(0.0, share != null, "0 and 0 for over ${GpuDriver.HOLD_MS / 1000} s: no GPU work in that time.")
         else GpuPick(null, share != null, "0 and 0 with no window reported yet. Waiting for the first driver window.")
     }
 }
