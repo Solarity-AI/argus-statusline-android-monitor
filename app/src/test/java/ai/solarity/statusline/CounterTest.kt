@@ -286,9 +286,9 @@ class CounterTest {
      * kgsl under light, bursty load (scrolling a list): the GPU is powered only for [burstMs] of each
      * second and kgsl closes a window after 1 s of GPU on-time (`kgsl_pwrctrl_busy_time`), not wall
      * time, so at 20% on-time a window comes every 5 s. Reads land between bursts, so both clear rules
-     * take the window.
+     * take the window. Set [burstMs] to 1000 for a fling: the GPU stays on and windows come every 1 s.
      */
-    private class BurstyKgsl(private val clearsBetweenFrames: Boolean, private val burstMs: Long) {
+    private class BurstyKgsl(private val clearsBetweenFrames: Boolean, var burstMs: Long) {
         private var onUs = 0L
         private var busyUs = 0L
         private var busy = 0L
@@ -467,6 +467,34 @@ class CounterTest {
                         if (idleAt != null) assertEquals("$what stays idle", 0.0, shown!!, 0.0)
                     }
                     assertTrue("clears=$clears burst=$burstMs stop=$stopAt idle at $idleAt", idleAt!! - stopAt <= 11_000)
+                }
+            }
+        }
+    }
+
+    // Regression (#46): a fast fling (about 3 s of heavy GPU work) in the middle of a slow scroll
+    // measured 3 short gaps that pushed out the scroll's 5 s spacing, so the hold fell to 2.5 s and G
+    // showed 0% before the scroll's next window. G must stay above 0% through the fling and after it,
+    // and still reach 0% within 11 s of the scroll's stop.
+    @Test fun aShortFlingDuringASlowScrollDoesNotDropGToIdle() {
+        bothRules.forEach { clears ->
+            listOf(200L, 300L).forEach { slowMs ->
+                for (flingAt in 20_000L..25_000L step 250) {
+                    for (flingMs in listOf(2_000L, 3_000L, 4_000L)) {
+                        val node = BurstyKgsl(clears, slowMs)
+                        val live = GpuReading(GpuDriver())
+                        val stopAt = 50_000L
+                        var idleAt: Long? = null
+                        for (at in 500L..stopAt + 20_500L step 1000) {
+                            if (at > stopAt && node.running) node.stop(stopAt)
+                            node.burstMs = if (at in flingAt until flingAt + flingMs) 1000 else slowMs
+                            val shown = live.sample(node.pair(at), at) { node.percent() }.load
+                            val what = "clears=$clears slow=$slowMs fling=$flingAt+$flingMs at $at ms"
+                            if (at in 10_000L until stopAt) assertTrue("$what shows $shown", shown != null && shown > 0)
+                            if (at > stopAt && shown == 0.0 && idleAt == null) idleAt = at
+                        }
+                        assertTrue("clears=$clears slow=$slowMs fling=$flingAt+$flingMs idle at $idleAt", idleAt!! - stopAt <= 11_000)
+                    }
                 }
             }
         }
