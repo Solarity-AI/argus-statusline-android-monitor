@@ -11,6 +11,9 @@ android {
         targetSdk = 36
         versionCode = 6
         versionName = "1.2.2"
+        // The nightly release passes its version as Gradle properties (owner order 2026-12-20).
+        (findProperty("statuslineVersionCode") as String?)?.let { versionCode = it.toInt() }
+        (findProperty("statuslineVersionName") as String?)?.let { versionName = it }
         testInstrumentationRunner = "androidx.test.runner.AndroidJUnitRunner"
     }
     buildFeatures {
