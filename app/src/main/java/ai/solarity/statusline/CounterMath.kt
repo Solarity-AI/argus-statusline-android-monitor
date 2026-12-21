@@ -106,8 +106,8 @@ internal object CounterMath {
     }
 
     /**
-     * The driver publishes busy and total time of its last complete window. A successful read of
-     * 0 and 0 means the GPU was powered down for that window, which is idle, never missing data.
+     * The driver publishes busy and total time of its last complete window. 0 and 0 parses as 0:
+     * no complete window since the last read. Only [GpuReading] decides whether that is idle.
      */
     fun gpuLoad(raw: String): Double? {
         val fields = raw.trim().split(whitespace)
@@ -119,15 +119,33 @@ internal object CounterMath {
 /** What G shows, whether it came from gpu_busy_percentage, and why. */
 internal data class GpuPick(val load: Double?, val fromPercent: Boolean, val reason: String)
 
-/** G from the kgsl driver: busy and total time first, the percentage file when the pair is absent. */
+/**
+ * G from the kgsl driver: busy and total time first, then the percentage file.
+ *
+ * kgsl publishes a window only after 1 s of GPU on-time, and a read of either node while the GPU is
+ * off clears it to 0 and 0 (`gpubusy_show` and `_gpu_busy_show` in kgsl_pwrctrl.c). So 0 and 0 means
+ * "no complete window since the last read", not a measured 0. It counts as idle only once this
+ * driver has shown it publishes windows; until then G shows `--`, never a 0 from a dead source.
+ */
 internal class GpuReading {
-    fun reset() {}
+    private var live = false
+
+    fun reset() { live = false }
 
     fun sample(pair: String, percent: () -> String): GpuPick {
-        CounterMath.gpuLoad(pair)?.let {
-            return GpuPick(it, false, "Last complete driver window. 0 and 0 means the GPU was powered down.")
+        CounterMath.gpuInterval(pair)?.let {
+            live = true
+            return GpuPick(it, false, "Last complete driver window.")
         }
-        return GpuPick(CounterMath.gpuPercent(percent()), true, "Last complete driver window. 0 and 0 means the GPU was powered down.")
+        val noWindow = CounterMath.gpuLoad(pair) == 0.0
+        val share = CounterMath.gpuPercent(percent())
+        if (!noWindow) return GpuPick(share, true, "No busy and total pair. Driver percentage.")
+        if (share != null && share > 0) {
+            live = true
+            return GpuPick(share, true, "No window in the pair (0 and 0). Driver percentage.")
+        }
+        return if (live) GpuPick(0.0, share != null, "0 and 0: the GPU was powered down since the last window.")
+        else GpuPick(null, share != null, "0 and 0 with no window reported yet. Waiting for the first driver window.")
     }
 }
 

@@ -186,6 +186,44 @@ class CounterTest {
             }
     }
 
+    // Regression (#7): an Adreno driver that keeps returning "0 0" showed G 0% while the GPU drew.
+    // kgsl clears both nodes when they are read with the GPU off, so "0 0" is not a reading by itself.
+    @Test fun aZeroZeroPairIsNotShownAsIdleBeforeTheDriverReportedAWindow() {
+        val gpu = GpuReading()
+        val dead = gpu.sample("      0       0\n") { "missing" }
+        assertNull(dead.load)
+        assertEquals("--", CounterMath.display(dead.load))
+        assertNull(gpu.sample("0 0") { "0 %\n" }.load)
+    }
+
+    @Test fun aZeroZeroPairFallsBackToTheDriverPercentage() {
+        val pick = GpuReading().sample("0 0") { "37 %\n" }
+        assertEquals(37.0, pick.load!!, 0.0)
+        assertTrue(pick.fromPercent)
+    }
+
+    @Test fun aZeroZeroPairIsIdleOnceTheDriverHasReportedAWindow() {
+        val gpu = GpuReading()
+        assertEquals(40.0, gpu.sample("10 25") { error("pair is enough") }.load!!, 0.0)
+        assertEquals(0.0, gpu.sample("0 0") { "0 %" }.load!!, 0.0)
+        assertEquals(0.0, gpu.sample("0 0") { "missing" }.load!!, 0.0)
+        gpu.reset()
+        assertNull(gpu.sample("0 0") { "missing" }.load)
+    }
+
+    @Test fun anIdleButLiveWindowCountsAsAReportedWindow() {
+        val gpu = GpuReading()
+        assertEquals(0.0, gpu.sample("0 1000000") { error("pair is enough") }.load!!, 0.0)
+        assertEquals(0.0, gpu.sample("0 0") { "missing" }.load!!, 0.0)
+    }
+
+    @Test fun withoutAPairThePercentageIsUsedAsBefore() {
+        val gpu = GpuReading()
+        assertEquals(0.0, gpu.sample("missing") { "0 %" }.load!!, 0.0)
+        assertEquals(12.5, gpu.sample("denied") { "12.5" }.load!!, 0.0)
+        assertNull(gpu.sample("denied") { "denied" }.load)
+    }
+
     // Regression: C stayed "--" because a denied /proc/stat read could only fall back to Shizuku.
     @Test fun deniedCpuReadUsesTheHelperBeforeShizuku() {
         val line = "cpu 110 1 25 850 40 14 16 14 1000 900"
