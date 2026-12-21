@@ -1,7 +1,5 @@
 package ai.solarity.statusline
 
-import java.util.concurrent.atomic.AtomicBoolean
-import java.util.concurrent.atomic.AtomicReference
 import kotlin.math.roundToInt
 
 internal object CounterMath {
@@ -129,29 +127,72 @@ internal data class GpuPick(val load: Double?, val fromPercent: Boolean, val rea
 internal class GpuDriver {
     private data class Window(val load: Double, val atMs: Long)
 
-    private val published = AtomicBoolean(false)
-    private val last = AtomicReference<Window?>(null)
+    private val lock = Any()
+    private var published = false
+    private var last: Window? = null
+    private var clearedAt: Long? = null
+    private val gaps = ArrayDeque<Long>()
 
-    val live: Boolean get() = published.get()
-
-    fun window(load: Double, atMs: Long) {
-        published.set(true)
-        last.set(Window(load, atMs))
-    }
+    val live: Boolean get() = synchronized(lock) { published }
 
     /**
-     * The newest window and its age in ms, while it is at most [HOLD_MS] old. Readers on other threads
+     * How long a cleared read keeps showing the newest window. kgsl closes a window after 1 s of GPU
+     * on-time, not wall time: under heavy load that is about every 1 s, so [HOLD_MS] covers 2 late
+     * windows. Under light, bursty load the GPU sleeps between bursts and windows come further apart
+     * (5 s at 20% on-time), so the hold grows to [SPACING_FACTOR] times the longest of the last
+     * [GAPS_KEPT] measured gaps, up to [MAX_HOLD_MS].
+     */
+    val holdMs: Long get() = synchronized(lock) { holdLocked() }
+
+    private fun holdLocked(): Long =
+        ((gaps.maxOrNull() ?: 0L) * SPACING_FACTOR).toLong().coerceIn(HOLD_MS, MAX_HOLD_MS)
+
+    fun window(load: Double, atMs: Long) = synchronized(lock) {
+        published = true
+        val previous = last
+        // Only a gap with a late cleared read inside it measures the driver's spacing. When every read
+        // sees a window (old rule under load, or reads 3 s or 5 s apart), the gap is the read interval,
+        // not the spacing, and must not slow the return to 0% after the load stops. A cleared read
+        // right after a window (the history recorder reading just after the live row) says only that
+        // another reader took it; under heavy load a new window is ready about 1.1 s later.
+        if (previous != null) {
+            val gap = atMs - previous.atMs
+            val late = clearedAt?.let { it - previous.atMs >= LATE_CLEAR_MS } == true
+            when {
+                gap > MAX_HOLD_MS -> gaps.clear() // an idle stretch or a pause, not spacing: a new load starts
+                gap > 0 && late -> {
+                    gaps.addLast(gap)
+                    while (gaps.size > GAPS_KEPT) gaps.removeFirst()
+                }
+            }
+        }
+        clearedAt = null
+        // A reader on another thread can stamp an older clock; keep the newest stamp.
+        last = Window(load, maxOf(atMs, previous?.atMs ?: atMs))
+    }
+
+    /** A read at [atMs] returned 0 and 0 (or 0 %): no new window since the last read. */
+    fun cleared(atMs: Long) = synchronized(lock) { clearedAt = maxOf(atMs, clearedAt ?: atMs) }
+
+    /**
+     * The newest window and its age in ms, while it is at most [holdMs] old. Readers on other threads
      * stamp their own clock, so a window newer than [atMs] is the freshest there is: age 0.
      */
-    fun recent(atMs: Long): Pair<Double, Long>? {
-        val seen = last.get() ?: return null
+    fun recent(atMs: Long): Pair<Double, Long>? = synchronized(lock) {
+        val seen = last ?: return null
         val age = atMs - seen.atMs
-        return if (age <= HOLD_MS) seen.load to maxOf(age, 0L) else null
+        if (age <= holdLocked()) seen.load to maxOf(age, 0L) else null
     }
 
     companion object {
-        /** kgsl closes a window every 1 s of GPU on-time, so 3 s covers 2 late windows. */
+        /** The shortest hold: 2 late windows under heavy load, so G shows 0% within 4 s after it. */
         const val HOLD_MS = 3_000L
+        /** The longest hold: covers windows down to 15% GPU on-time; G shows 0% within 10 s after it. */
+        const val MAX_HOLD_MS = 10_000L
+        const val SPACING_FACTOR = 1.5
+        const val GAPS_KEPT = 3
+        /** Later than a heavy-load window (1 s of GPU time plus devfreq's polling lag) after the last one. */
+        const val LATE_CLEAR_MS = 1_500L
         val phone = GpuDriver()
     }
 }
@@ -165,7 +206,8 @@ internal class GpuDriver {
  * gen8 line) clear it whenever no GPU work is in flight, which happens between frames under load,
  * so any read can take the window and the next read within the same second gets 0 and 0.
  * 0 and 0 (or 0 % from the percentage file) therefore means "no new window since the last read":
- * G keeps the newest window for [GpuDriver.HOLD_MS], then shows 0% once this driver has shown it
+ * G keeps the newest window for [GpuDriver.holdMs] (3 s, longer when the driver's windows come further
+ * apart under light, bursty load), then shows 0% once this driver has shown it
  * publishes windows, and `--` before that, never a 0 from a dead source.
  */
 internal class GpuReading(private val driver: GpuDriver = GpuDriver.phone) {
@@ -181,11 +223,14 @@ internal class GpuReading(private val driver: GpuDriver = GpuDriver.phone) {
             val why = if (noWindow) "No window in the pair (0 and 0)." else "No busy and total pair."
             return GpuPick(share, true, "$why Driver percentage.")
         }
-        if (noWindow || share == 0.0) driver.recent(atMs)?.let { (load, age) ->
-            return GpuPick(load, !noWindow, "No new driver window since the last read. Last window, $age ms old.")
+        if (noWindow || share == 0.0) {
+            driver.cleared(atMs)
+            driver.recent(atMs)?.let { (load, age) ->
+                return GpuPick(load, !noWindow, "No new driver window since the last read. Last window, $age ms old.")
+            }
         }
         if (!noWindow) return GpuPick(share, true, "No busy and total pair. Driver percentage.")
-        return if (driver.live) GpuPick(0.0, share != null, "0 and 0 for over ${GpuDriver.HOLD_MS / 1000} s: no GPU work in that time.")
+        return if (driver.live) GpuPick(0.0, share != null, "0 and 0 for over ${(driver.holdMs + 999) / 1000} s: no GPU work in that time.")
         else GpuPick(null, share != null, "0 and 0 with no window reported yet. Waiting for the first driver window.")
     }
 }
