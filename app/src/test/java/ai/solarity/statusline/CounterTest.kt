@@ -315,6 +315,9 @@ class CounterTest {
 
         fun pair(at: Long) = run { advance(at); "%7d %7d\n".format(busy, total) }.also { clear() }
         fun percent() = "${if (total != 0L) busy * 100 / total else 0} %\n".also { clear() }
+
+        /** The load stops at [at]: the GPU finishes what it drew until then and never powers on again. */
+        fun stop(at: Long) { advance(at); running = false }
     }
 
     // Regression (#42): under light, bursty load the driver's windows came 5 s apart, longer than the
@@ -388,6 +391,77 @@ class CounterTest {
         assertEquals(0.0, live.sample(node.pair(), 35_050) { node.percent() }.load!!, 0.0)
     }
 
+    /**
+     * #44's heavy-load check at a 1 s refresh: windows every 1.1 s, the live row and the history
+     * recorder read, the load stops at [stopAt] and the GPU never draws again. [steal] lists the times
+     * another reader (the owner's `adb shell cat gpu_busy_percentage`) reads the node. Returns the 1st
+     * time G shows 0% after the stop, after checking G showed the load on every read before it.
+     */
+    private fun heavyLoadIdleAt(clears: Boolean, stopAt: Long, steal: Set<Long> = emptySet()): Long {
+        val node = FakeKgsl(clears)
+        val driver = GpuDriver()
+        val live = GpuReading(driver)
+        val recorder = GpuReading(driver)
+        var nextWindow = 0L
+        fun advance(to: Long) {
+            while (nextWindow <= to && nextWindow < stopAt) { node.publish(600_000, 1_000_000); nextWindow += 1100 }
+            if (to >= stopAt) node.powered = false
+        }
+        var idleAt: Long? = null
+        for (at in 50L..stopAt + 15_050L step 1000) {
+            steal.filter { it in at - 1000 until at }.forEach { advance(it); node.percent() }
+            advance(at)
+            val shown = live.sample(node.pair(), at) { node.percent() }.load!!
+            recorder.sample(node.pair(), at + 10) { node.percent() }
+            if (at < stopAt) assertEquals("clears=$clears stop=$stopAt live at $at ms", 60.0, shown, 5.0)
+            if (at > stopAt && shown == 0.0 && idleAt == null) idleAt = at
+            if (idleAt != null) assertEquals("clears=$clears stop=$stopAt stays idle at $at ms", 0.0, shown, 0.0)
+        }
+        return idleAt!!
+    }
+
+    // Regression (#44): the hold ran 3 s from the read that saw the last window, and that read can
+    // come up to 1 s after the load stopped, so G reached 0% up to 5 s after the stop, not within 4 s.
+    @Test fun underHeavyLoadGShowsIdleWithin4SecondsOfTheStopWheneverItStops() {
+        bothRules.forEach { clears ->
+            for (stopAt in 20_000L..21_100L step 100) {
+                val idleAt = heavyLoadIdleAt(clears, stopAt)
+                assertTrue("clears=$clears stop=$stopAt idle at $idleAt", idleAt - stopAt <= 4000)
+            }
+        }
+    }
+
+    // Regression (#44): 2 of the owner's adb reads in #44's steps took 2 windows in a row, which
+    // measured a 3 s "spacing" that stayed for the rest of the heavy load and held G 5 s after it
+    // stopped. Only the newer rule lets another reader take a window while the GPU draws.
+    @Test fun windowsAnotherReaderTookDoNotSlowIdleForTheRestOfTheLoad() {
+        val idleAt = heavyLoadIdleAt(clears = true, stopAt = 30_000, steal = setOf(5_950L, 6_950L))
+        assertTrue("idle at $idleAt", idleAt - 30_000 <= 4000)
+    }
+
+    // #44's light-load check: slow scrolling at 20-30% GPU on-time never shows 0% after the first
+    // 10 s, and G reaches 0% within 11 s of the stop, wherever the stop falls between windows.
+    @Test fun underLightScrollingGNeverDropsAfter10SecondsAndShowsIdleWithin11SecondsOfTheStop() {
+        bothRules.forEach { clears ->
+            listOf(200L, 250L, 300L).forEach { burstMs ->
+                for (stopAt in 40_000L..45_000L step 250) {
+                    val node = BurstyKgsl(clears, burstMs)
+                    val live = GpuReading(GpuDriver())
+                    var idleAt: Long? = null
+                    for (at in 500L..stopAt + 20_500L step 1000) {
+                        if (at > stopAt && node.running) node.stop(stopAt)
+                        val shown = live.sample(node.pair(at), at) { node.percent() }.load
+                        val what = "clears=$clears burst=$burstMs stop=$stopAt at $at ms"
+                        if (at in 10_000L until stopAt) assertTrue(what, shown != null && shown > 0)
+                        if (at > stopAt && shown == 0.0 && idleAt == null) idleAt = at
+                        if (idleAt != null) assertEquals("$what stays idle", 0.0, shown!!, 0.0)
+                    }
+                    assertTrue("clears=$clears burst=$burstMs stop=$stopAt idle at $idleAt", idleAt!! - stopAt <= 11_000)
+                }
+            }
+        }
+    }
+
     // A long idle stretch between 2 loads is not driver spacing: a short burst after it must reach 0%
     // within 4 s again, not keep the long hold the earlier light load needed.
     @Test fun anIdleStretchResetsTheHoldToTheShortOne() {
@@ -412,8 +486,8 @@ class CounterTest {
             gpu.sample("0 0", window + 2000) { "0 %" }
         }
         assertEquals(GpuDriver.MAX_HOLD_MS, driver.holdMs)
-        assertEquals(50.0, gpu.sample("0 0", 28_000) { "0 %" }.load!!, 0.0)
-        assertEquals(0.0, gpu.sample("0 0", 28_001) { "0 %" }.load!!, 0.0)
+        assertEquals(50.0, gpu.sample("0 0", 18_000 + GpuDriver.MAX_HOLD_MS) { "0 %" }.load!!, 0.0)
+        assertEquals(0.0, gpu.sample("0 0", 18_001 + GpuDriver.MAX_HOLD_MS) { "0 %" }.load!!, 0.0)
     }
 
     @Test fun aZeroZeroPairIsIdleOnceTheDriverHasReportedAWindow() {
