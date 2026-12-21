@@ -62,7 +62,7 @@ internal object Recorder {
             }
             h.post(object : Runnable {
                 override fun run() {
-                    runCatching { tick(app) }
+                    runCatching { tick(app) }.onFailure { android.util.Log.w("StatusLineRecorder", "Sample not stored", it) }
                     h.postDelayed(this, PERIOD_MS)
                 }
             })

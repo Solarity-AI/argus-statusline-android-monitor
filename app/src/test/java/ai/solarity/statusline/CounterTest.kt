@@ -161,6 +161,14 @@ class CounterTest {
         }
     }
 
+    @Test fun aClosedDeadlineReturnsNullInsteadOfRunning() {
+        val deadline = Deadline("Test closed", 100)
+        deadline.close()
+        var ran = false
+        assertNull(deadline.run { ran = true; 1 })
+        assertFalse(ran)
+    }
+
     // Regression: G was fixed to "--" even when the shell could read the driver's busy time.
     @Test fun gpuLoadReadsThePairAndTreatsAPoweredDownWindowAsIdle() {
         assertEquals(40.0, CounterMath.gpuLoad("  10 \t25\n")!!, 0.0)

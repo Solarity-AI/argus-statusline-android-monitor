@@ -15,7 +15,8 @@ port="${ANDROID_ADB_SERVER_PORT:-5037}"
 
 check() {
     if command -v lsof >/dev/null 2>&1; then
-        lsof -nP -iTCP:"$port" -sTCP:LISTEN 2>/dev/null | grep -q '^adb' || return 0
+        # A here-string, not a pipe: with pipefail, grep -q stopping early can fail the pipe on a match.
+        grep -q '^adb' <<< "$(lsof -nP -iTCP:"$port" -sTCP:LISTEN 2>/dev/null)" || return 0
     fi
     # `adb get-state` fails with "more than one device" once a 2nd phone is linked, so the helper
     # never came back. Check each linked phone by serial unless ANDROID_SERIAL picks one.

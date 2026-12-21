@@ -156,7 +156,10 @@ class HelperProvider : ContentProvider() {
             val (read, write) = ParcelFileDescriptor.createPipe()
             val app = context!!.applicationContext
             Thread {
-                ParcelFileDescriptor.AutoCloseInputStream(read).use { Olympus.storeToken(app, it) }
+                // An uncaught error on this thread would end the app process. Log the type only, never the token.
+                runCatching {
+                    ParcelFileDescriptor.AutoCloseInputStream(read).use { Olympus.storeToken(app, it) }
+                }.onFailure { android.util.Log.w("StatusLineOlympus", "Token not stored: ${it.javaClass.simpleName}") }
             }.start()
             return write
         }

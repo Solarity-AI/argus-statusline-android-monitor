@@ -29,7 +29,8 @@ if [[ "${1:-}" == --check ]]; then
     exit 0
 fi
 
-connected() { adb shell "content call --uri $uri --method status" 2>/dev/null | grep -q 'connected=true'; }
+# A here-string, not a pipe: with pipefail, grep -q stopping early can fail the pipe on a match.
+connected() { grep -q 'connected=true' <<< "$(adb shell "content call --uri $uri --method status" 2>/dev/null)"; }
 if connected; then echo "Helper already connected."; exit 0; fi
 # A helper from an older build exits by itself after an update. Stop a stuck one before a fresh start.
 adb shell "pidof $name >/dev/null && kill \$(pidof $name)" || true

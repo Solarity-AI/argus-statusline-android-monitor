@@ -22,9 +22,11 @@ Issues are public. Leave out device serial numbers, IP addresses, account names 
 
 ### Checks
 
-You need Java 17 and the Android SDK with platform 36 and build tools 36.0.0. These are the checks CI runs:
+You need Java 17 and the Android SDK with platform 36 and build tools 36.0.0, plus Node.js and [ShellCheck](https://www.shellcheck.net/) for the script checks. These are the checks CI runs:
 
 ```bash
+shellcheck --severity=warning scripts/*.sh
+node --test scripts/nightly-release.test.mjs
 ./gradlew :app:testDebugUnitTest :app:lintDebug :app:assembleDebug :app:assembleDebugAndroidTest :app:assembleRelease
 ```
 
