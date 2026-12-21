@@ -104,7 +104,6 @@ class Counters(context: Context, private val periodMs: Long? = null, onInvalidat
     fun reset() {
         cpu.reset()
         network.reset()
-        graphics.reset()
         blocked.clear()
         generation = link.version
     }

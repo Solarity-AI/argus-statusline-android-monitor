@@ -1,5 +1,6 @@
 package ai.solarity.statusline
 
+import java.util.concurrent.atomic.AtomicBoolean
 import kotlin.math.roundToInt
 
 internal object CounterMath {
@@ -126,25 +127,27 @@ internal data class GpuPick(val load: Double?, val fromPercent: Boolean, val rea
  * off clears it to 0 and 0 (`gpubusy_show` and `_gpu_busy_show` in kgsl_pwrctrl.c). So 0 and 0 means
  * "no complete window since the last read", not a measured 0. It counts as idle only once this
  * driver has shown it publishes windows; until then G shows `--`, never a 0 from a dead source.
+ * That is a fact about the phone, so [live] is shared by every reader in the process and survives
+ * pauses, reconnects and the history recorder's own reader.
  */
-internal class GpuReading {
-    private var live = false
-
-    fun reset() { live = false }
+internal class GpuReading(private val live: AtomicBoolean = driverPublished) {
+    companion object {
+        private val driverPublished = AtomicBoolean(false)
+    }
 
     fun sample(pair: String, percent: () -> String): GpuPick {
         CounterMath.gpuInterval(pair)?.let {
-            live = true
+            live.set(true)
             return GpuPick(it, false, "Last complete driver window.")
         }
         val noWindow = CounterMath.gpuLoad(pair) == 0.0
         val share = CounterMath.gpuPercent(percent())
         if (!noWindow) return GpuPick(share, true, "No busy and total pair. Driver percentage.")
         if (share != null && share > 0) {
-            live = true
+            live.set(true)
             return GpuPick(share, true, "No window in the pair (0 and 0). Driver percentage.")
         }
-        return if (live) GpuPick(0.0, share != null, "0 and 0: the GPU was powered down since the last window.")
+        return if (live.get()) GpuPick(0.0, share != null, "0 and 0: the GPU was powered down since the last window.")
         else GpuPick(null, share != null, "0 and 0 with no window reported yet. Waiting for the first driver window.")
     }
 }
