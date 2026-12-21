@@ -116,6 +116,21 @@ internal object CounterMath {
     }
 }
 
+/** What G shows, whether it came from gpu_busy_percentage, and why. */
+internal data class GpuPick(val load: Double?, val fromPercent: Boolean, val reason: String)
+
+/** G from the kgsl driver: busy and total time first, the percentage file when the pair is absent. */
+internal class GpuReading {
+    fun reset() {}
+
+    fun sample(pair: String, percent: () -> String): GpuPick {
+        CounterMath.gpuLoad(pair)?.let {
+            return GpuPick(it, false, "Last complete driver window. 0 and 0 means the GPU was powered down.")
+        }
+        return GpuPick(CounterMath.gpuPercent(percent()), true, "Last complete driver window. 0 and 0 means the GPU was powered down.")
+    }
+}
+
 /** Never derive a delta across a source switch, a lost sample, a stall or device sleep. */
 internal class CpuWindow {
     private data class Snapshot(
