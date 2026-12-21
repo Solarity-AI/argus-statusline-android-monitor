@@ -53,10 +53,10 @@ class Counters(context: Context, private val periodMs: Long? = null, onInvalidat
     }
 
     /** Busy and total time first. The percentage file is the fallback; [GpuReading] decides. */
-    private fun gpu(): Triple<GpuPick, String, Boolean> {
+    private fun gpu(atMs: Long): Triple<GpuPick, String, Boolean> {
         val pair = read(Node.PAIR)
         var percent: Access? = null
-        val pick = graphics.sample(pair.raw) { read(Node.PERCENT).also { percent = it }.raw }
+        val pick = graphics.sample(pair.raw, atMs) { read(Node.PERCENT).also { percent = it }.raw }
         val used = percent
         return if (pick.fromPercent && used != null) Triple(
             pick, "gpu_busy_percentage · ${used.source} · ${used.raw} · gpubusy ${pair.raw}", used.shell
@@ -72,7 +72,7 @@ class Counters(context: Context, private val periodMs: Long? = null, onInvalidat
             acrossSleep = periodMs != null
         )
         val percent = pick.value
-        val (gpuPick, graphicsSource, graphicsShell) = gpu()
+        val (gpuPick, graphicsSource, graphicsShell) = gpu(at)
         val load = gpuPick.load
         val (down, up) = network.sample(TrafficStats.getTotalRxBytes(), TrafficStats.getTotalTxBytes(), at)
         val info = memory.run { ActivityManager.MemoryInfo().also { am?.getMemoryInfo(it) } }

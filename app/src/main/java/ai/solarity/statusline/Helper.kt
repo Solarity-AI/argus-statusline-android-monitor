@@ -70,8 +70,8 @@ object Helper {
                 Node.PERCENT -> CounterMath.gpuPercent(raw) != null
                 Node.PAIR -> CounterMath.gpuLoad(raw) != null
             }
-            // kgsl answers 0 and 0 until a full window ends, so that read proves access, not a working counter.
-            val note = if (node == Node.PAIR && ok && CounterMath.gpuInterval(raw) == null) " · 0 and 0, no driver window yet" else ""
+            // kgsl answers 0 and 0 until a window ends, and newer drivers clear it on read, so that read proves access only.
+            val note = if (node == Node.PAIR && ok && CounterMath.gpuInterval(raw) == null) " · 0 and 0, no new driver window since the last read" else ""
             println("${node.name} · ${if (ok) "readable$note" else raw}")
         }
         val app = running()
