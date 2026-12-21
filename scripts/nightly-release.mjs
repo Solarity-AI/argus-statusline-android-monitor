@@ -33,6 +33,20 @@ export function nextVersion(lastTag, gradleName, gradleCode) {
   return {tag: `v${next.join('.')}`, code: gradleCode + Math.max(1, steps)};
 }
 
+/**
+ * Last release tag and publish times from the GitHub releases API (issue #10).
+ * A release's created_at is the date of its tagged commit, so a nightly that tags yesterday's
+ * HEAD at 00:00 would count for yesterday; published_at is when it really shipped. Drafts never
+ * shipped. The last tag is the highest version, never the API's order (sorted by created_at).
+ */
+export function releaseFacts(releases) {
+  const shipped = releases.filter(r => !r.draft && r.published_at && TAG_RE.test(r.tag_name));
+  if (!shipped.length) throw new Error('no earlier release tag found');
+  const lastTag = shipped.map(r => r.tag_name).reduce((a, b) => (cmp(parse(b), parse(a)) > 0 ? b : a));
+  return {lastTag, releaseTimes: shipped.map(r => r.published_at)};
+}
+
+/** releaseTimes are publish times (see releaseFacts). */
 export function decide({now, lastTag, commitsSinceLast, releaseTimes, manual = false}) {
   const {day, hour} = dallasParts(now);
   // 2 UTC crons (05:00, 06:00) cover 00:00 Dallas in summer and winter time.
@@ -47,12 +61,10 @@ export function decide({now, lastTag, commitsSinceLast, releaseTimes, manual = f
 function main() {
   const sh = (c, a) => execFileSync(c, a, {encoding: 'utf8'}).trim();
   const repo = process.env.GITHUB_REPOSITORY;
-  const list = JSON.parse(sh('gh', ['api', `repos/${repo}/releases?per_page=30`, '--jq', '[.[] | {tag: .tag_name, created: .created_at}]']))
-    .filter(r => TAG_RE.test(r.tag));
-  if (!list.length) throw new Error('no earlier release tag found');
-  const lastTag = list[0].tag;
+  const {lastTag, releaseTimes} = releaseFacts(JSON.parse(sh('gh', ['api', `repos/${repo}/releases?per_page=30`, '--jq',
+    '[.[] | {tag_name, created_at, published_at, draft}]'])));
   const commitsSinceLast = Number(sh('git', ['rev-list', '--count', `${lastTag}..HEAD`]));
-  const r = decide({now: new Date(), lastTag, commitsSinceLast, releaseTimes: list.map(x => x.created), manual: process.env.NIGHTLY_MANUAL === 'true'});
+  const r = decide({now: new Date(), lastTag, commitsSinceLast, releaseTimes, manual: process.env.NIGHTLY_MANUAL === 'true'});
   const gradle = readFileSync('app/build.gradle.kts', 'utf8');
   const name = /versionName = "([^"]+)"/.exec(gradle)[1];
   const code = Number(/versionCode = (\d+)/.exec(gradle)[1]);
