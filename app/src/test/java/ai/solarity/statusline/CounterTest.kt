@@ -439,6 +439,16 @@ class CounterTest {
         assertTrue("idle at $idleAt", idleAt - 30_000 <= 4000)
     }
 
+    // #44's step 2 as written: a few adb reads 2 s apart over 5-10 s, each taking a window. G must
+    // show the load on every read (checked inside) and still reach 0% within 4 s of the stop.
+    @Test fun adbReadsTwoSecondsApartNeverDropGDuringTheLoad() {
+        for (first in listOf(5_550L, 5_950L, 6_250L)) {
+            val steal = (0L..4L).map { first + it * 2000 }.toSet()
+            val idleAt = heavyLoadIdleAt(clears = true, stopAt = 30_000, steal = steal)
+            assertTrue("1st read at $first idle at $idleAt", idleAt - 30_000 <= 4000)
+        }
+    }
+
     // #44's light-load check: slow scrolling at 20-30% GPU on-time never shows 0% after the first
     // 10 s, and G reaches 0% within 11 s of the stop, wherever the stop falls between windows.
     @Test fun underLightScrollingGNeverDropsAfter10SecondsAndShowsIdleWithin11SecondsOfTheStop() {
