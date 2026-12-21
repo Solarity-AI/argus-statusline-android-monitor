@@ -139,11 +139,14 @@ internal class GpuDriver {
         last.set(Window(load, atMs))
     }
 
-    /** The newest window and its age in ms, while it is at most [HOLD_MS] old. */
+    /**
+     * The newest window and its age in ms, while it is at most [HOLD_MS] old. Readers on other threads
+     * stamp their own clock, so a window newer than [atMs] is the freshest there is: age 0.
+     */
     fun recent(atMs: Long): Pair<Double, Long>? {
         val seen = last.get() ?: return null
         val age = atMs - seen.atMs
-        return if (age in 0..HOLD_MS) seen.load to age else null
+        return if (age <= HOLD_MS) seen.load to maxOf(age, 0L) else null
     }
 
     companion object {

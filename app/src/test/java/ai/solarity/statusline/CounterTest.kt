@@ -248,6 +248,16 @@ class CounterTest {
         }
     }
 
+    // The history recorder runs on its own thread and stamps its clock before its slow CPU read, so
+    // the live row can take a newer window between that stamp and the recorder's G read.
+    @Test fun aReaderWhoseClockIsOlderThanAnotherReadersWindowStillGetsIt() {
+        val node = FakeKgsl(clearsBetweenFrames = true)
+        val driver = GpuDriver()
+        node.publish(600_000, 1_000_000)
+        assertEquals(60.0, GpuReading(driver).sample(node.pair(), 5_005) { node.percent() }.load!!, 0.0)
+        assertEquals(60.0, GpuReading(driver).sample(node.pair(), 5_000) { node.percent() }.load!!, 0.0)
+    }
+
     @Test fun aPercentageOnlyReaderKeepsTheWindowTheDriverCleared() {
         val node = FakeKgsl(clearsBetweenFrames = true)
         val gpu = GpuReading(GpuDriver())
