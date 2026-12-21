@@ -3,7 +3,6 @@
   "permissions": {
     "allow": [
       "Bash(./gradlew :app:testDebugUnitTest)",
-      "Bash(./gradlew :app:testDebugUnitTest *)",
       "Bash(./gradlew :app:lintDebug)",
       "Bash(./gradlew :app:testDebugUnitTest :app:lintDebug)",
       "Bash(./gradlew :app:assembleDebug)",
