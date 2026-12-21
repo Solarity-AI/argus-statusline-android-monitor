@@ -46,6 +46,13 @@ class HistoryMathTest {
         assertEquals("1.5 M/s", HistoryMath.speed(1.5 * 1000 * 1000))
     }
 
+    @Test fun speedSwitchesToMWhereKWouldRoundTo1000() {
+        // Issue #10: 999,500 to 999,999 B/s read "1000 K/s".
+        assertEquals("999 K/s", HistoryMath.speed(999_499.0))
+        assertEquals("1 M/s", HistoryMath.speed(999_500.0))
+        assertEquals("1 M/s", HistoryMath.speed(999_999.0))
+    }
+
     @Test fun speedTicksCoverTheMaximumOnARoundLadder() {
         val ticks = HistoryMath.speedTicks(3.3 * 1000 * 1000)
         assertEquals(0.0, ticks.first(), 0.0)

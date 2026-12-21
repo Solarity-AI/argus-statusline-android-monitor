@@ -1,6 +1,6 @@
 import {test} from 'node:test';
 import assert from 'node:assert/strict';
-import {dallasParts, decide, nextVersion} from './nightly-release.mjs';
+import {apkVersionCode, dallasParts, decide, nextVersion, releaseFacts} from './nightly-release.mjs';
 
 const base = {lastTag: 'v1.2.2', commitsSinceLast: 1, releaseTimes: []};
 
@@ -27,4 +27,36 @@ test('next version raises the patch and versionCode', () => {
   assert.deepEqual(nextVersion('v1.2.2', '1.2.2', 6), {tag: 'v1.2.3', code: 7});
   assert.deepEqual(nextVersion('v1.2.4', '1.2.2', 6), {tag: 'v1.2.5', code: 9});
   assert.deepEqual(nextVersion('v1.2.2', '1.3.0', 10), {tag: 'v1.3.0', code: 10});
+});
+// Issue #10: GitHub's created_at is the tagged commit's date; the nightly tags yesterday's HEAD.
+const nightly = {tag_name: 'v1.2.3', draft: false, created_at: '2026-12-21T02:00:00Z', published_at: '2026-12-21T06:04:00Z'};
+const older = {tag_name: 'v1.2.2', draft: false, created_at: '2026-12-20T03:10:50Z', published_at: '2026-12-20T03:13:14Z'};
+test('a release published after midnight counts for that Dallas day, whatever its commit date', () => {
+  const {lastTag, releaseTimes} = releaseFacts([nightly, older]);
+  for (const now of ['2026-12-21T07:00:00Z', '2026-12-21T20:00:00Z']) {
+    const r = decide({lastTag, commitsSinceLast: 1, releaseTimes, now: new Date(now), manual: true});
+    assert.equal(r.release, false, now);
+    assert.match(r.reason, /already exists for Dallas day 2026-12-21/);
+  }
+});
+test('the last tag is the highest version; drafts and other tags never count', () => {
+  const draft = {tag_name: 'v1.2.9', draft: true, created_at: '2026-12-22T01:00:00Z', published_at: null};
+  const rc = {tag_name: 'v1.3.0-rc.1', draft: false, created_at: '2026-12-22T01:00:00Z', published_at: '2026-12-22T01:00:00Z'};
+  const f = releaseFacts([draft, rc, older, nightly]);
+  assert.equal(f.lastTag, 'v1.2.3');
+  assert.deepEqual(f.releaseTimes, [older.published_at, nightly.published_at]);
+  assert.throws(() => releaseFacts([draft]), /no earlier release tag/);
+});
+// Issue #11: Android refuses an update whose versionCode is lower than the installed one.
+test('versionCode always rises above the last shipped APK, even after a version bump on main', () => {
+  // Nightlies from main at 1.2.2 (code 6) ship v1.2.3 = 7, v1.2.4 = 8, v1.2.5 = 9; main never learns those codes.
+  assert.deepEqual(nextVersion('v1.2.4', '1.2.2', 6, 8), {tag: 'v1.2.5', code: 9});
+  // Then main is bumped by hand to 1.2.6 / 7 or 1.3.0 / 7: the next release must still be above 9.
+  assert.deepEqual(nextVersion('v1.2.5', '1.2.6', 7, 9), {tag: 'v1.2.6', code: 10});
+  assert.deepEqual(nextVersion('v1.2.5', '1.3.0', 7, 9), {tag: 'v1.3.0', code: 10});
+  assert.deepEqual(nextVersion('v1.2.5', '1.2.2', 6, 9), {tag: 'v1.2.6', code: 10});
+});
+test('reads versionCode from aapt2 badging output', () => {
+  assert.equal(apkVersionCode("package: name='ai.solarity.statusline' versionCode='9' versionName='1.2.5' platformBuildVersionName='16'"), 9);
+  assert.throws(() => apkVersionCode('ERROR: dump failed'), /no versionCode/);
 });

@@ -1,6 +1,7 @@
 package ai.solarity.statusline
 
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
 import org.junit.Test
@@ -162,5 +163,47 @@ class HistoryTest {
         val json = StringWriter().also { Export.json(listOf(s), listOf(a), "1.1.0", it) }.toString()
         assertTrue(json.startsWith("{\"app\":\"StatusLine\",\"version\":\"1.1.0\",\"samples\":[{\"at_ms\":1000,\"cpu_pct\":12.50,\"gpu_pct\":null"))
         assertTrue(json.contains("\"detail\":\"say \\\"hi\\\"\""))
+    }
+
+    /** SQLite's case-insensitive LIKE with ESCAPE '\', the way the History query runs it. */
+    private fun like(value: String, pattern: String): Boolean {
+        val re = StringBuilder()
+        var i = 0
+        while (i < pattern.length) {
+            val ch = pattern[i]
+            when {
+                ch == '\\' && i + 1 < pattern.length -> { re.append(Regex.escape(pattern[i + 1].toString())); i++ }
+                ch == '%' -> re.append(".*")
+                ch == '_' -> re.append(".")
+                else -> re.append(Regex.escape(ch.toString()))
+            }
+            i++
+        }
+        return Regex(re.toString(), setOf(RegexOption.IGNORE_CASE, RegexOption.DOT_MATCHES_ALL)).matches(value)
+    }
+
+    private fun searchFinds(query: String, detail: String): Boolean {
+        val (where, args) = AlertQuery.where(query, null, null)
+        assertTrue(where.contains("LIKE ? ESCAPE '\\'"))
+        return like(detail, args[2])
+    }
+
+    @Test fun historySearchFindsWildcardCharactersAsTyped() {
+        // Issue #12: "_" and "%" were LIKE wildcards, so they matched every alert.
+        assertFalse(searchFinds("_", "Closed by Android for low memory: com.example"))
+        assertTrue(searchFinds("_", "process com_example"))
+        assertFalse(searchFinds("com_example", "comXexample"))
+        assertFalse(searchFinds("100%", "1000 K/s"))
+        assertTrue(searchFinds("100%", "peak 100% for 2 min"))
+        assertTrue(searchFinds("a\\b", "path a\\b"))
+        assertTrue(searchFinds(" Example ", "com.example"))
+        assertEquals("" to 0, AlertQuery.where("  ", null, null).let { it.first to it.second.size })
+    }
+
+    @Test fun csvQuotesACarriageReturnSoItStaysInItsRow() {
+        // Issue #10: a field with a bare \r was written unquoted and split the row in spreadsheets.
+        val a = Alert(2, Alert.KILL, Alert.WARNING, 1000, 2000, null, null, "line 1\rline 2")
+        val csv = StringWriter().also { Export.alertsCsv(listOf(a), it) }.toString()
+        assertTrue(csv.endsWith(",\"line 1\rline 2\"\n"))
     }
 }

@@ -100,18 +100,7 @@ class Store private constructor(context: Context) :
         writableDatabase.execSQL("UPDATE alerts SET \"end\" = ? WHERE \"end\" IS NULL", arrayOf<Any>(at))
     }
 
-    private fun filter(query: String?, metric: String?, level: Int?): Pair<String, Array<String>> {
-        val where = mutableListOf<String>()
-        val args = mutableListOf<String>()
-        if (!metric.isNullOrBlank()) { where += "metric = ?"; args += metric }
-        if (level != null) { where += "level = ?"; args += "$level" }
-        if (!query.isNullOrBlank()) {
-            where += "(metric LIKE ? OR IFNULL(front, '') LIKE ? OR IFNULL(detail, '') LIKE ?)"
-            val q = "%${query.trim()}%"
-            args += listOf(q, q, q)
-        }
-        return (if (where.isEmpty()) "" else "WHERE " + where.joinToString(" AND ")) to args.toTypedArray()
-    }
+    private fun filter(query: String?, metric: String?, level: Int?) = AlertQuery.where(query, metric, level)
 
     fun alerts(query: String? = null, metric: String? = null, level: Int? = null,
                sort: AlertSort = AlertSort.NEWEST, offset: Int = 0, limit: Int = 50): List<Alert> {
@@ -162,13 +151,34 @@ class Store private constructor(context: Context) :
     )
 }
 
+/** The History filter as SQL, kept free of Android types so it is unit-tested. */
+internal object AlertQuery {
+    /** Escapes LIKE wildcards so the search finds the text as typed: "_" never matches every alert (#12). */
+    fun literal(text: String) = text.replace("\\", "\\\\").replace("%", "\\%").replace("_", "\\_")
+
+    fun where(query: String?, metric: String?, level: Int?): Pair<String, Array<String>> {
+        val where = mutableListOf<String>()
+        val args = mutableListOf<String>()
+        if (!metric.isNullOrBlank()) { where += "metric = ?"; args += metric }
+        if (level != null) { where += "level = ?"; args += "$level" }
+        if (!query.isNullOrBlank()) {
+            val like = "LIKE ? ESCAPE '\\'"
+            where += "(metric $like OR IFNULL(front, '') $like OR IFNULL(detail, '') $like)"
+            val q = "%${literal(query.trim())}%"
+            args += listOf(q, q, q)
+        }
+        return (if (where.isEmpty()) "" else "WHERE " + where.joinToString(" AND ")) to args.toTypedArray()
+    }
+}
+
 /** Plain text formats, kept free of Android types so they are unit-tested. */
 internal object Export {
     private fun cell(v: Any?): String = when (v) {
         null -> ""
         is Boolean -> if (v) "1" else "0"
         is Double -> "%.2f".format(java.util.Locale.ROOT, v)
-        is String -> if (v.any { it == ',' || it == '"' || it == '\n' }) "\"" + v.replace("\"", "\"\"") + "\"" else v
+        // RFC 4180: a carriage return also ends a row in spreadsheets, so it needs quotes too (#10).
+        is String -> if (v.any { it == ',' || it == '"' || it == '\n' || it == '\r' }) "\"" + v.replace("\"", "\"\"") + "\"" else v
         else -> v.toString()
     }
 
