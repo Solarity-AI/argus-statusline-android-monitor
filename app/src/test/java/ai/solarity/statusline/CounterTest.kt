@@ -370,6 +370,24 @@ class CounterTest {
         }
     }
 
+    // With a 5 s refresh under heavy load on the newer rule, the history recorder reading just after
+    // the live row gets "0 0" because the live row took the window. That says nothing about the
+    // driver's spacing, so the hold must stay 3 s and G must reach 0% on the 1st read after it.
+    @Test fun aClearedReadRightAfterAWindowDoesNotLengthenTheHold() {
+        val node = FakeKgsl(clearsBetweenFrames = true)
+        val driver = GpuDriver()
+        val live = GpuReading(driver)
+        val recorder = GpuReading(driver)
+        var nextWindow = 0L
+        for (at in 50L..30_050L step 5000) {
+            while (nextWindow <= at) { node.publish(600_000, 1_000_000); nextWindow += 1100 }
+            assertEquals("live at $at ms", 60.0, live.sample(node.pair(), at) { node.percent() }.load!!, 0.0)
+            assertEquals("recorder at $at ms", 60.0, recorder.sample(node.pair(), at + 10) { node.percent() }.load!!, 0.0)
+        }
+        assertEquals(GpuDriver.HOLD_MS, driver.holdMs)
+        assertEquals(0.0, live.sample(node.pair(), 35_050) { node.percent() }.load!!, 0.0)
+    }
+
     // A long idle stretch between 2 loads is not driver spacing: a short burst after it must reach 0%
     // within 4 s again, not keep the long hold the earlier light load needed.
     @Test fun anIdleStretchResetsTheHoldToTheShortOne() {
@@ -391,7 +409,7 @@ class CounterTest {
         val gpu = GpuReading(driver)
         listOf(0L, 9_000L, 18_000L).forEach { window ->
             gpu.sample("50 100", window) { error("pair is enough") }
-            gpu.sample("0 0", window + 1000) { "0 %" }
+            gpu.sample("0 0", window + 2000) { "0 %" }
         }
         assertEquals(GpuDriver.MAX_HOLD_MS, driver.holdMs)
         assertEquals(50.0, gpu.sample("0 0", 28_000) { "0 %" }.load!!, 0.0)

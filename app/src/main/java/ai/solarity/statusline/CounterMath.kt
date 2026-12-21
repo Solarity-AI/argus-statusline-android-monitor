@@ -130,7 +130,7 @@ internal class GpuDriver {
     private val lock = Any()
     private var published = false
     private var last: Window? = null
-    private var clearedSinceLast = false
+    private var clearedAt: Long? = null
     private val gaps = ArrayDeque<Long>()
 
     val live: Boolean get() = synchronized(lock) { published }
@@ -150,26 +150,29 @@ internal class GpuDriver {
     fun window(load: Double, atMs: Long) = synchronized(lock) {
         published = true
         val previous = last
-        // Only a gap with a cleared read inside it measures the driver's spacing. When every read sees
-        // a window (old rule under load, or reads 3 s apart with icons on), the gap is the read
-        // interval, not the spacing, and must not slow the return to 0% after the load stops.
-        if (previous != null && clearedSinceLast) {
+        // Only a gap with a late cleared read inside it measures the driver's spacing. When every read
+        // sees a window (old rule under load, or reads 3 s or 5 s apart), the gap is the read interval,
+        // not the spacing, and must not slow the return to 0% after the load stops. A cleared read
+        // right after a window (the history recorder reading just after the live row) says only that
+        // another reader took it; under heavy load a new window is ready about 1.1 s later.
+        if (previous != null) {
             val gap = atMs - previous.atMs
+            val late = clearedAt?.let { it - previous.atMs >= LATE_CLEAR_MS } == true
             when {
-                gap > MAX_HOLD_MS -> gaps.clear() // an idle stretch, not spacing: a new load starts
-                gap > 0 -> {
+                gap > MAX_HOLD_MS -> gaps.clear() // an idle stretch or a pause, not spacing: a new load starts
+                gap > 0 && late -> {
                     gaps.addLast(gap)
                     while (gaps.size > GAPS_KEPT) gaps.removeFirst()
                 }
             }
         }
-        clearedSinceLast = false
+        clearedAt = null
         // A reader on another thread can stamp an older clock; keep the newest stamp.
         last = Window(load, maxOf(atMs, previous?.atMs ?: atMs))
     }
 
-    /** A read returned 0 and 0 (or 0 %): no new window since the last read. */
-    fun cleared() = synchronized(lock) { clearedSinceLast = true }
+    /** A read at [atMs] returned 0 and 0 (or 0 %): no new window since the last read. */
+    fun cleared(atMs: Long) = synchronized(lock) { clearedAt = maxOf(atMs, clearedAt ?: atMs) }
 
     /**
      * The newest window and its age in ms, while it is at most [holdMs] old. Readers on other threads
@@ -188,6 +191,8 @@ internal class GpuDriver {
         const val MAX_HOLD_MS = 10_000L
         const val SPACING_FACTOR = 1.5
         const val GAPS_KEPT = 3
+        /** Later than a heavy-load window (1 s of GPU time plus devfreq's polling lag) after the last one. */
+        const val LATE_CLEAR_MS = 1_500L
         val phone = GpuDriver()
     }
 }
@@ -219,7 +224,7 @@ internal class GpuReading(private val driver: GpuDriver = GpuDriver.phone) {
             return GpuPick(share, true, "$why Driver percentage.")
         }
         if (noWindow || share == 0.0) {
-            driver.cleared()
+            driver.cleared(atMs)
             driver.recent(atMs)?.let { (load, age) ->
                 return GpuPick(load, !noWindow, "No new driver window since the last read. Last window, $age ms old.")
             }
