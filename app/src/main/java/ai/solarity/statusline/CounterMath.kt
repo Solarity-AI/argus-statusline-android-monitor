@@ -131,7 +131,8 @@ internal class GpuDriver {
     private var published = false
     private var last: Window? = null
     private var clearedAt: Long? = null
-    private val gaps = ArrayDeque<Long>()
+    private data class Gap(val ms: Long, val measuredAt: Long)
+    private val gaps = ArrayDeque<Gap>()
 
     val live: Boolean get() = synchronized(lock) { published }
 
@@ -139,8 +140,10 @@ internal class GpuDriver {
      * How long a cleared read keeps showing the newest window. kgsl closes a window after 1 s of GPU
      * on-time, not wall time: under heavy load that is about every 1 s, so [HOLD_MS] covers 2 late
      * windows. Under light, bursty load the GPU sleeps between bursts and windows come further apart
-     * (5 s at 20% on-time), so the hold grows to [SPACING_FACTOR] times the longest of the last
-     * [GAPS_KEPT] measured gaps, up to [MAX_HOLD_MS].
+     * (5 s at 20% on-time), so the hold grows to [SPACING_FACTOR] times the longest gap measured in
+     * the last [GAP_MEMORY_MS], up to [MAX_HOLD_MS]. Gaps leave by age, not by count: a fast fling
+     * (3 s of heavy work) in a slow scroll measures several short gaps, and those must not push out the
+     * scroll's spacing before its next window comes.
      *
      * The hold runs from the read that saw the window, which can come up to 1 refresh (1 s) after the
      * load stopped, so both ends sit halfway between 1 s reads: 0% shows 1 read after the hold, within
@@ -149,7 +152,7 @@ internal class GpuDriver {
     val holdMs: Long get() = synchronized(lock) { holdLocked() }
 
     private fun holdLocked(): Long =
-        ((gaps.maxOrNull() ?: 0L) * SPACING_FACTOR).toLong().coerceIn(HOLD_MS, MAX_HOLD_MS)
+        ((gaps.maxOfOrNull { it.ms } ?: 0L) * SPACING_FACTOR).toLong().coerceIn(HOLD_MS, MAX_HOLD_MS)
 
     fun window(load: Double, atMs: Long) = synchronized(lock) {
         published = true
@@ -159,19 +162,17 @@ internal class GpuDriver {
         // not the spacing, and must not slow the return to 0% after the load stops. A cleared read
         // right after a window (the history recorder reading just after the live row) says only that
         // another reader took it; under heavy load a new window is ready about 1.1 s later.
-        // A gap short enough for the shortest hold proves the spacing is short now, late clear or not:
-        // it pushes out a long gap left by windows another reader took (the owner's adb reads), which
-        // would otherwise hold G for the rest of a heavy load and delay 0% after it stops.
+        // A gap short enough for the shortest hold counts too, late clear or not. It never raises the
+        // hold; a long gap left by windows another reader took (the owner's adb reads) leaves after
+        // [GAP_MEMORY_MS] of the heavy load, so it does not delay 0% after a long load stops.
         if (previous != null) {
             val gap = atMs - previous.atMs
             val late = clearedAt?.let { it - previous.atMs >= LATE_CLEAR_MS } == true
             when {
                 gap > MAX_HOLD_MS -> gaps.clear() // an idle stretch or a pause, not spacing: a new load starts
-                gap > 0 && (late || gap <= SHORT_GAP_MS) -> {
-                    gaps.addLast(gap)
-                    while (gaps.size > GAPS_KEPT) gaps.removeFirst()
-                }
+                gap > 0 && (late || gap <= SHORT_GAP_MS) -> gaps.addLast(Gap(gap, atMs))
             }
+            while (gaps.isNotEmpty() && atMs - gaps.first().measuredAt > GAP_MEMORY_MS) gaps.removeFirst()
         }
         clearedAt = null
         // A reader on another thread can stamp an older clock; keep the newest stamp.
@@ -199,7 +200,12 @@ internal class GpuDriver {
         const val SPACING_FACTOR = 1.5
         /** A gap whose spacing needs no more than the shortest hold. */
         val SHORT_GAP_MS = (HOLD_MS / SPACING_FACTOR).toLong()
-        const val GAPS_KEPT = 3
+        /**
+         * How long a measured gap counts: 2 windows at the slowest spacing [MAX_HOLD_MS] covers (about
+         * 6.3 s), so a fling of up to about 6 s in a slow scroll keeps the scroll's hold, and a gap the
+         * owner's adb reads made leaves within 13 s of heavy load.
+         */
+        val GAP_MEMORY_MS = (2 * MAX_HOLD_MS / SPACING_FACTOR).toLong()
         /** Later than a heavy-load window (1 s of GPU time plus devfreq's polling lag) after the last one. */
         const val LATE_CLEAR_MS = 1_500L
         val phone = GpuDriver()
