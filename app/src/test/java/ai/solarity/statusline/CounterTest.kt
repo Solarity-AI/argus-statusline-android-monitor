@@ -282,6 +282,122 @@ class CounterTest {
         }
     }
 
+    /**
+     * kgsl under light, bursty load (scrolling a list): the GPU is powered only for [burstMs] of each
+     * second and kgsl closes a window after 1 s of GPU on-time (`kgsl_pwrctrl_busy_time`), not wall
+     * time, so at 20% on-time a window comes every 5 s. Reads land between bursts, so both clear rules
+     * take the window.
+     */
+    private class BurstyKgsl(private val clearsBetweenFrames: Boolean, private val burstMs: Long) {
+        private var onUs = 0L
+        private var busyUs = 0L
+        private var busy = 0L
+        private var total = 0L
+        private var nowMs = 0L
+        var running = true
+
+        private fun powered(at: Long) = running && at % 1000 < burstMs
+
+        private fun advance(toMs: Long) {
+            while (nowMs < toMs) {
+                if (powered(nowMs)) {
+                    onUs += 1000
+                    busyUs += 500 // the GPU is busy half of its on-time
+                    if (onUs >= 1_000_000) { busy = busyUs; total = onUs; onUs = 0; busyUs = 0 }
+                }
+                nowMs++
+            }
+        }
+
+        private fun clear() {
+            if (clearsBetweenFrames || !powered(nowMs)) { busy = 0; total = 0 }
+        }
+
+        fun pair(at: Long) = run { advance(at); "%7d %7d\n".format(busy, total) }.also { clear() }
+        fun percent() = "${if (total != 0L) busy * 100 / total else 0} %\n".also { clear() }
+    }
+
+    // Regression (#42): under light, bursty load the driver's windows came 5 s apart, longer than the
+    // fixed 3 s hold, so G flickered between 50% and 0% while the GPU kept working.
+    @Test fun underLightBurstyLoadGHoldsUntilTheNextWindowAndReachesIdleAfterTheLoadStops() {
+        bothRules.forEach { clears ->
+            val node = BurstyKgsl(clears, burstMs = 200)
+            val driver = GpuDriver()
+            val live = GpuReading(driver)
+            val recorder = GpuReading(driver)
+            var windows = 0
+            var lastWindow = 0L
+            for (at in 500L..60_500L step 1000) {
+                val raw = node.pair(at)
+                if (CounterMath.gpuInterval(raw) != null) { windows++; lastWindow = at }
+                val shown = live.sample(raw, at) { node.percent() }
+                val stored = recorder.sample(node.pair(at + 10), at + 10) { node.percent() }
+                // The 1st gap is unknown until the 2nd window measures it; from then on G must hold.
+                if (windows >= 2) {
+                    assertEquals("clears=$clears live at $at ms", 50.0, shown.load!!, 0.0)
+                    assertEquals("clears=$clears recorder at $at ms", 50.0, stored.load!!, 0.0)
+                }
+            }
+            assertTrue("clears=$clears windows=$windows", windows >= 10)
+            node.running = false
+            var idleAt: Long? = null
+            for (at in 61_500L..80_500L step 1000) {
+                val shown = live.sample(node.pair(at), at) { node.percent() }.load!!
+                if (shown == 0.0 && idleAt == null) idleAt = at
+                if (idleAt != null) assertEquals("clears=$clears stays idle at $at ms", 0.0, shown, 0.0)
+            }
+            assertTrue("clears=$clears idle at $idleAt", idleAt!! - lastWindow <= GpuDriver.MAX_HOLD_MS + 1000)
+        }
+    }
+
+    // Reads 3 s apart (icons on) under heavy load see a new window every time: that gap is the read
+    // interval, not the driver's spacing, so the hold must stay 3 s and G must reach 0% as before.
+    @Test fun readsThatEachSeeAWindowKeepTheShortHold() {
+        bothRules.forEach { clears ->
+            val node = FakeKgsl(clears)
+            val driver = GpuDriver()
+            val gpu = GpuReading(driver)
+            var nextWindow = 0L
+            for (at in 50L..30_050L step 3000) {
+                while (nextWindow <= at) { node.publish(600_000, 1_000_000); nextWindow += 1100 }
+                assertEquals("clears=$clears at $at ms", 60.0, gpu.sample(node.pair(), at) { node.percent() }.load!!, 0.0)
+            }
+            assertEquals("clears=$clears", GpuDriver.HOLD_MS, driver.holdMs)
+            node.powered = false
+            // The old rule keeps the last window until a read while powered off clears it.
+            gpu.sample(node.pair(), 31_000) { node.percent() }
+            assertEquals("clears=$clears", 0.0, gpu.sample(node.pair(), 34_001) { node.percent() }.load!!, 0.0)
+        }
+    }
+
+    // A long idle stretch between 2 loads is not driver spacing: a short burst after it must reach 0%
+    // within 4 s again, not keep the long hold the earlier light load needed.
+    @Test fun anIdleStretchResetsTheHoldToTheShortOne() {
+        val driver = GpuDriver()
+        val gpu = GpuReading(driver)
+        for (window in 0L..20_000L step 5000) {
+            assertEquals(50.0, gpu.sample("50 100", window) { error("pair is enough") }.load!!, 0.0)
+            for (at in window + 1000 until window + 5000 step 1000) gpu.sample("0 0", at) { "0 %" }
+        }
+        assertEquals(7_500L, driver.holdMs)
+        assertEquals(0.0, gpu.sample("0 0", 40_000) { "0 %" }.load!!, 0.0)
+        assertEquals(30.0, gpu.sample("30 100", 60_000) { error("pair is enough") }.load!!, 0.0)
+        assertEquals(GpuDriver.HOLD_MS, driver.holdMs)
+        assertEquals(0.0, gpu.sample("0 0", 63_001) { "0 %" }.load!!, 0.0)
+    }
+
+    @Test fun theHoldNeverPassesTheLongestOne() {
+        val driver = GpuDriver()
+        val gpu = GpuReading(driver)
+        listOf(0L, 9_000L, 18_000L).forEach { window ->
+            gpu.sample("50 100", window) { error("pair is enough") }
+            gpu.sample("0 0", window + 1000) { "0 %" }
+        }
+        assertEquals(GpuDriver.MAX_HOLD_MS, driver.holdMs)
+        assertEquals(50.0, gpu.sample("0 0", 28_000) { "0 %" }.load!!, 0.0)
+        assertEquals(0.0, gpu.sample("0 0", 28_001) { "0 %" }.load!!, 0.0)
+    }
+
     @Test fun aZeroZeroPairIsIdleOnceTheDriverHasReportedAWindow() {
         val driver = GpuDriver()
         val gpu = GpuReading(driver)
