@@ -1,0 +1,81 @@
+name: Nightly release
+
+# Owner order of 2026-12-20: at 00:00 Dallas time, release main when it has commits
+# since the last release tag; at most 1 release per Dallas day. This schedule
+# is allowed by that order. Dallas is UTC-6 in winter and UTC-5 in summer, so
+# 2 crons run; scripts/nightly-release.mjs skips the one that lands on 23:00.
+on:
+  schedule:
+    - cron: '0 5 * * *'
+    - cron: '0 6 * * *'
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: nightly-release
+  cancel-in-progress: false
+
+jobs:
+  decide:
+    name: Changed since the last release?
+    if: github.ref == 'refs/heads/main'
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    outputs:
+      release: ${{ steps.decide.outputs.release }}
+      tag: ${{ steps.decide.outputs.tag }}
+      code: ${{ steps.decide.outputs.code }}
+    steps:
+      - name: Check out code
+        uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+        with:
+          persist-credentials: false
+          fetch-depth: 0
+
+      - name: Decide
+        id: decide
+        env:
+          GH_TOKEN: ${{ github.token }}
+          NIGHTLY_MANUAL: ${{ github.event_name == 'workflow_dispatch' }}
+        run: |
+          set -euo pipefail
+          node scripts/nightly-release.mjs decide > "$RUNNER_TEMP/decision.txt"
+          cat "$RUNNER_TEMP/decision.txt" >> "$GITHUB_OUTPUT"
+          if grep -q '^release=true' "$RUNNER_TEMP/decision.txt"; then
+            echo "Nightly release: $(sed -n 's/^tag=//p' "$RUNNER_TEMP/decision.txt") ($(sed -n 's/^reason=//p' "$RUNNER_TEMP/decision.txt"))."
+          else
+            echo "Nightly release skipped: $(sed -n 's/^reason=//p' "$RUNNER_TEMP/decision.txt")."
+          fi
+
+  release:
+    name: Signed release
+    needs: decide
+    if: needs.decide.outputs.release == 'true'
+    permissions:
+      contents: write
+    uses: ./.github/workflows/release.yml
+    secrets: inherit
+    with:
+      tag: ${{ needs.decide.outputs.tag }}
+      version_code: ${{ needs.decide.outputs.code }}
+
+  alert:
+    name: Alert on a failed release
+    needs: [decide, release]
+    if: failure()
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    permissions:
+      issues: write
+    steps:
+      - name: Open 1 alert issue
+        env:
+          GH_TOKEN: ${{ github.token }}
+          TAG: ${{ needs.decide.outputs.tag }}
+          RUN_URL: ${{ github.server_url }}/${{ github.repository }}/actions/runs/${{ github.run_id }}
+        run: |
+          gh issue create --repo "$GITHUB_REPOSITORY" \
+            --title "Nightly release ${TAG:-decision} failed on $(TZ=America/Chicago date +%F)" \
+            --body "The nightly release run failed, so no new APK reached the devices tonight. Run: $RUN_URL"
