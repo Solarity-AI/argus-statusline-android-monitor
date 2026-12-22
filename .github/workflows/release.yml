@@ -134,5 +134,5 @@ jobs:
             target=(--verify-tag)
             [ -n "${{ inputs.version_code }}" ] && target=(--target "$GITHUB_SHA")
             gh release create "$TAG" StatusLine.apk StatusLine.apk.sha256 "${target[@]}" \
-                --title "StatusLine ${TAG#v}" --generate-notes
+                --title "$TAG · $(TZ=America/Chicago date +%F)" --generate-notes
           fi
