@@ -2,7 +2,19 @@
 
 # StatusLine
 
-StatusLine shows how busy your Android phone is, right in the status bar. It works offline: its only network use is an optional heartbeat to a machines dashboard, off until you set it up.
+**Live demo:** https://solarity-ai.github.io/argus-statusline-android-monitor/ (pictures from an emulator and a recorded run)
+
+StatusLine shows how busy your Android phone is, right in the status bar. It works offline: its only network use is an optional heartbeat to a machines dashboard, off until you set it up. Each claim and its proof: [What is proven](docs/what-is-proven.md).
+
+## Start with 1 command
+
+```bash
+git clone https://github.com/Solarity-AI/argus-statusline-android-monitor.git
+cd argus-statusline-android-monitor
+./gradlew :app:testDebugUnitTest :app:assembleDebug
+```
+
+The last command runs the unit tests and builds the debug app, without a phone. It needs Java 17 and the Android SDK with platform 36 and build tools 36.0.0 (set `ANDROID_HOME` to its folder). A good run ends with `BUILD SUCCESSFUL`, and the app is `app/build/outputs/apk/debug/app-debug.apk`; it installs next to the release app as `ai.solarity.statusline.debug`. To use StatusLine, install the [release](#install).
 
 ## What it shows
 
@@ -22,7 +34,7 @@ StatusLine shows how busy your Android phone is, right in the status bar. It wor
 
 These shots come from an Android emulator, which has no GPU counter, so G shows `--`. They show version 1.0.1, before the speeds were added.
 
-A value StatusLine cannot read shows `--`, never 0. Any Android app may read RAM, so R always works. On most phones StatusLine also reads the GPU counter itself. Android blocks ordinary apps from the whole-device CPU counter (`/proc/stat`). With shell-level access, described below, C reads it exactly. Without it, C is estimated from each core's idle time (cpuidle), within about 1 to 3.5 percentage points of `/proc/stat` on the phones tested; if that is unreadable too, from the core clock speeds, a rough figure. Counter diagnostics names the source in use. G on phones that hide the GPU counter still needs shell-level access.
+A value StatusLine cannot read shows `--`, never 0. Any Android app may read RAM, so R needs no extra access. Where the phone allows it, StatusLine also reads the GPU counter itself. Android blocks ordinary apps from the whole-device CPU counter (`/proc/stat`). With shell-level access, described below, C reads it exactly. Without it, C is estimated from each core's idle time (cpuidle), within about 1 to 3.5 percentage points of `/proc/stat` on the 2 phones tested (Galaxy A15 and Pixel 10); if that is unreadable too, from the core clock speeds, a rough figure. Counter diagnostics names the source in use. G on phones that hide the GPU counter still needs shell-level access.
 
 The readings refresh every second by default (2, 3 or 5 seconds are options). Android and full-screen apps can hide them. If there is not enough room next to the camera hole, StatusLine hides the row instead of covering system icons.
 
@@ -102,7 +114,7 @@ Without the repository, run this 1 command:
 adb shell 'CLASSPATH=$(pm path ai.solarity.statusline | cut -d: -f2) app_process /system/bin --nice-name=statusline_helper ai.solarity.statusline.Helper </dev/null >/dev/null 2>&1 &'
 ```
 
-The helper is StatusLine's own code from the installed app, started with the same rights as `adb shell`. It reads only the CPU and GPU counters and passes them to StatusLine. Nothing else is installed. Android stops the helper when the phone restarts or StatusLine is updated: run the command again after every restart and every update.
+The helper is StatusLine's own code from the installed app, started with the same rights as `adb shell`. It only reads: the CPU and GPU counters and Android's list of apps closed for low memory, which it passes to StatusLine. Nothing else is installed. Android stops the helper when the phone restarts or StatusLine is updated: run the command again after every restart and every update.
 
 To bring the helper back by itself, keep the computer connected and run:
 
@@ -132,13 +144,7 @@ The script asks for the collector token without showing it and sends it to the p
 
 ## Build from source
 
-You need Java 17 and the Android SDK with platform 36 and build tools 36.0.0.
-
-```bash
-./gradlew :app:testDebugUnitTest :app:assembleDebug
-```
-
-The debug app is `app/build/outputs/apk/debug/app-debug.apk` and installs next to the release app as `ai.solarity.statusline.debug`. See [CONTRIBUTING.md](CONTRIBUTING.md) for the full checks and emulator tests.
+The [start command](#start-with-1-command) builds the debug app. See [CONTRIBUTING.md](CONTRIBUTING.md) for the full checks and emulator tests.
 
 StatusLine uses the [Shizuku API](https://github.com/RikkaApps/Shizuku-API) under the [MIT License](app/src/main/assets/shizuku-LICENSE.txt).
 
