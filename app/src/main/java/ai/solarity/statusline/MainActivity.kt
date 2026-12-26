@@ -30,6 +30,7 @@ import android.widget.SeekBar
 import android.widget.Switch
 import android.widget.TextView
 import android.widget.Toast
+import java.time.ZoneId
 import java.util.Locale
 import kotlin.math.roundToInt
 
@@ -268,8 +269,29 @@ class MainActivity : Activity() {
         parent.append(row, 8)
     }
 
+    private fun installedLabel(): String {
+        val info = runCatching { packageManager.getPackageInfo(packageName, 0) }.getOrNull()
+        return InstalledVersion.label(info?.versionName, info?.lastUpdateTime ?: 0L, ZoneId.systemDefault())
+    }
+
     private fun renderHome() {
-        heading("StatusLine", "Phone utilization in the status bar")
+        val title = text("StatusLine", 32, Palette.ink, 700)
+        val installed = text(installedLabel(), 13, Palette.quiet)
+        // Side by side while both fit; with large text or a narrow screen the version goes under the title.
+        val wide = resources.configuration.screenWidthDp >= 340 && resources.configuration.fontScale <= 1.15f
+        content.append(LinearLayout(this).apply {
+            orientation = if (wide) LinearLayout.HORIZONTAL else LinearLayout.VERTICAL
+            gravity = Gravity.CENTER_VERTICAL
+            if (wide) {
+                installed.gravity = Gravity.END
+                addView(title, LinearLayout.LayoutParams(-2, -2))
+                addView(installed, LinearLayout.LayoutParams(0, -2, 1f).apply { marginStart = dp(12) })
+            } else {
+                append(title)
+                append(installed, 4)
+            }
+        })
+        content.append(note("Phone utilization in the status bar"), 6)
         val preview = panel(content)
         preview.append(tag("In-app readings"))
         val row = LinearLayout(this).apply { orientation = LinearLayout.HORIZONTAL }
