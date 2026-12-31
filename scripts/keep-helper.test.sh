@@ -40,6 +40,7 @@ echo "true 400 200 200" > "$work/phones/a"; echo "true 60 200 200" > "$work/phon
 run
 is "with 3 phones only the late one with its heartbeat on sends" "$(sent)" "a "
 is "no alarm while reports arrive" "$(alarm)" ""
+is "each ask is 1 line in the log, with the phone, the age and the answer" "$(sed -E 's/^[-0-9]+ [:0-9]+ //; s/ 40[0-9] s / 400 s /' "$STATUSLINE_KEEP_DIR/keep-helper.log")" "phone S_a: asked for 1 report, the last one was 400 s old, answer 200"
 
 echo "true 400 200 -1" > "$work/phones/a"
 run
@@ -57,6 +58,11 @@ echo "false 9000 200 200" > "$work/phones/a"
 run
 is "turning the heartbeat off sends nothing" "$(sent)" ""
 is "turning the heartbeat off ends the alarm" "$(alarm)" ""
+
+for _ in {1..4001}; do echo old; done >> "$STATUSLINE_KEEP_DIR/keep-helper.log"
+echo "true 400 200 200" > "$work/phones/a"
+run
+is "the log keeps its newest lines only" "$(wc -l < "$STATUSLINE_KEEP_DIR/keep-helper.log" | tr -d ' ') $(tail -n 1 "$STATUSLINE_KEEP_DIR/keep-helper.log" | grep -c 'asked for 1 report')" "2000 1"
 
 rm "$work"/phones/*
 run

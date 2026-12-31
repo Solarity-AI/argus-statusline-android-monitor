@@ -124,7 +124,7 @@ scripts/keep-helper.sh
 
 Every 60 seconds it checks each connected phone and starts the helper again after a restart, an app update or a dropped wireless debugging link. `scripts/keep-helper.sh --once` makes 1 check, for a scheduler that runs it every minute. It never starts an adb server of its own.
 
-When the optional heartbeat below is on, the same script also asks StatusLine for 1 report whenever the last one is older than 5 minutes, for example because Android ended the app. It leaves a phone alone when its heartbeat is off, and it never starts monitoring that you stopped. It writes 1 alarm line to `~/.local/state/statusline/keep-helper.log` when no phone is connected or when a phone has had no accepted report for 30 minutes.
+When the optional heartbeat below is on, the same script also asks StatusLine for 1 report whenever the last one is older than 5 minutes, for example because Android ended the app. It leaves a phone alone when its heartbeat is off, and it never starts monitoring that you stopped. It writes 1 alarm line to `~/.local/state/statusline/keep-helper.log` when no phone is connected or when a phone has had no accepted report for 30 minutes. Each time it asks, it writes 1 line with the time and the answer to `~/.local/state/statusline/keep-helper.log`.
 
 ### Option B: Shizuku
 
