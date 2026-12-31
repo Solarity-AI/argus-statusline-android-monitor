@@ -1,5 +1,6 @@
 import {test} from 'node:test';
 import assert from 'node:assert/strict';
+import {spawnSync} from 'node:child_process';
 import {apkVersionCode, dallasParts, decide, nextVersion, releaseFacts} from './nightly-release.mjs';
 
 const base = {lastTag: 'v1.2.2', commitsSinceLast: 1, releaseTimes: []};
@@ -59,4 +60,10 @@ test('versionCode always rises above the last shipped APK, even after a version 
 test('reads versionCode from aapt2 badging output', () => {
   assert.equal(apkVersionCode("package: name='ai.solarity.statusline' versionCode='9' versionName='1.2.5' platformBuildVersionName='16'"), 9);
   assert.throws(() => apkVersionCode('ERROR: dump failed'), /no versionCode/);
+});
+
+// The keeper runs on the computer, so it has no test in the app. keep-helper.test.sh needs no phone and no adb.
+test('the keeper asks for reports, alarms and leaves a switched-off phone alone', () => {
+  const r = spawnSync('bash', ['scripts/keep-helper.test.sh'], {encoding: 'utf8', timeout: 120_000});
+  assert.equal(r.status, 0, `${r.error ?? ''}${r.stdout}${r.stderr}`);
 });
