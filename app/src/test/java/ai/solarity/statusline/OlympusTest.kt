@@ -80,4 +80,16 @@ class OlympusTest {
         // Nothing listening: -1, and no exception reaches the recorder.
         assertEquals(-1, Olympus.post("http://127.0.0.1:${server.address.port}/api/collect/c_1/machines", "t", "{}"))
     }
+
+    @Test fun aRestartKeepsMonitoringForAPhoneThatReports() {
+        assertTrue(Restore.returns(boot = false, heartbeat = true))
+        assertTrue(Restore.returns(boot = true, heartbeat = false))
+        assertFalse(Restore.returns(boot = false, heartbeat = false))
+    }
+
+    @Test fun anOldSampleIsNeverSentAsNew() {
+        assertTrue(Recorder.recent(at = 1_000_000, now = 1_060_000))
+        assertFalse(Recorder.recent(at = 1_000_000, now = 1_060_001))
+        assertFalse(Recorder.recent(at = 1_000_001, now = 1_000_000))
+    }
 }

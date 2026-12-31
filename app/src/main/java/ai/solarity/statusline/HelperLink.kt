@@ -131,7 +131,7 @@ class HelperProvider : ContentProvider() {
                 state(Olympus.state(app))
             }
             // Send first, then read the state, so last_status and last_at describe this send.
-            "olympus_send" -> Olympus.send(app, Recorder.last).let { state(Olympus.state(app) + ("status" to it)) }
+            "olympus_send" -> Olympus.send(app, Recorder.fresh(app)).let { state(Olympus.state(app) + ("status" to it)) }
             "olympus_forget" -> { Olympus.forget(app); state(Olympus.state(app)) }
             else -> null
         }
