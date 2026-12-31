@@ -103,6 +103,28 @@ internal object Recorder {
         }
     }
 
+    /** A sample stays usable for 2 periods. An older one would be sent with its old time after monitoring stopped. */
+    fun recent(at: Long, now: Long) = now - at in 0..2 * PERIOD_MS
+
+    /**
+     * The newest sample, or while monitoring is off 2 readings 1 s apart (the CPU value needs 2). Nothing is
+     * stored and no alert is raised. Null when nothing could be read. Blocks: never call it on the main thread.
+     */
+    fun fresh(context: Context): Sample? {
+        last?.takeIf { recent(it.at, System.currentTimeMillis()) }?.let { return it }
+        val app = context.applicationContext
+        return runCatching {
+            val reader = Counters(app) {}
+            try {
+                reader.sample()
+                Thread.sleep(1000)
+                extras(app, System.currentTimeMillis(), reader.sample())
+            } finally {
+                reader.close()
+            }
+        }.getOrNull()
+    }
+
     private fun handle(app: Context, store: Store, event: AlertTracker.Event, front: String?) {
         when (event) {
             is AlertTracker.Event.Opened -> {

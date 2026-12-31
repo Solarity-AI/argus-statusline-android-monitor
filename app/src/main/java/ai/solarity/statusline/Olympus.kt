@@ -138,6 +138,8 @@ internal object Olympus {
         prefs(c).edit().putString("token", Secret.seal(token)).apply()
     }
 
+    fun on(c: Context) = prefs(c).getBoolean("on", false)
+
     private fun token(c: Context) = prefs(c).getString("token", null)?.let { Secret.open(it) }
 
     /** What adb may see: never the token itself. */

@@ -22,17 +22,18 @@ object Monitor {
     var placement = "Off"
     internal var service = WeakReference<MonitorService>(null)
 
-    fun start(c: Context) {
+    /** [restore]: after a restart or an update a refused start keeps the switch, so only a Stop turns it off. */
+    fun start(c: Context, restore: Boolean = false) {
         if (!Icons.enabled(c) && !Settings.canDrawOverlays(c)) {
             placement = "Display over other apps is off. Allow access and turn on monitoring."
-            Prefs.enabled(c, false)
+            if (!restore) Prefs.enabled(c, false)
             return
         }
         Prefs.enabled(c, true)
         try {
             c.startForegroundService(Intent(c, MonitorService::class.java))
         } catch (_: RuntimeException) {
-            stop(c)
+            if (!restore) stop(c)
             placement = "Android prevented startup. Open StatusLine and turn monitoring on."
         }
     }
@@ -184,14 +185,19 @@ internal object Sampler {
 class Restore : BroadcastReceiver() {
     override fun onReceive(c: Context, intent: Intent) {
         val allowed = when (intent.action) {
-            Intent.ACTION_BOOT_COMPLETED -> Prefs.boot(c)
+            Intent.ACTION_BOOT_COMPLETED -> returns(Prefs.boot(c), Olympus.on(c))
             Intent.ACTION_MY_PACKAGE_REPLACED -> true
             else -> return
         }
         if (!allowed) {
             Prefs.enabled(c, false)
             Icons.disable(c)
-        } else if (Prefs.enabled(c)) Monitor.start(c)
+        } else if (Prefs.enabled(c)) Monitor.start(c, restore = true)
+    }
+
+    companion object {
+        /** A phone that reports to a dashboard must keep reporting after a restart, also without "Start after reboot". */
+        fun returns(boot: Boolean, heartbeat: Boolean) = boot || heartbeat
     }
 }
 
